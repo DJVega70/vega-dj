@@ -312,6 +312,10 @@ DeckView::DeckView (Engine& e, Ddj1000& c, int i)
         pad->style = ui::Key::Style::list;
         pad->onDown = [this, p] { Ddj1000::padAction (engine, index, ctl.padMode[(size_t) index].load(), p, ctl.padPage[(size_t) index].load(),
                                                       juce::ModifierKeys::currentModifiers.isShiftDown(), true); };
+        pad->onRightClick = [this, p] (const juce::MouseEvent&)   // right-click a hot cue pad: delete that cue
+        {
+            if (ctl.padMode[(size_t) index].load() == 0) deck.post (Deck::Cmd::hotDelete, p + 8 * ctl.padPage[(size_t) index].load());
+        };
         pad->onUp = [this, p] { Ddj1000::padAction (engine, index, ctl.padMode[(size_t) index].load(), p, ctl.padPage[(size_t) index].load(), false, false); };
         addAndMakeVisible (*pad);
     }
@@ -696,6 +700,7 @@ void DeckView::showPrepMenu()
     m.addSectionHeader ("TRACK PREP");
     m.addItem (1, "Auto hot cues on phrase starts (A-H)", ! t->phrases.empty());
     m.addItem (2, "Clear all hot cues");
+    m.addItem (3, "Clear all memory cues", deck.memoryCount.load() > 0);
     m.addSeparator();
     m.addSectionHeader ("BEAT GRID");
     m.addItem (10, "Halve BPM  (" + juce::String (t->bpm * 0.5, 2) + ")", ! t->usesMap());
@@ -727,6 +732,7 @@ void DeckView::showPrepMenu()
                 break;
             }
             case 2: for (int i = 0; i < Deck::numHotCues; ++i) deck.post (C::hotSet, i, -1.0); break;
+            case 3: deck.post (C::memoryClear); break;
             case 10: deck.post (C::gridScale, 0, 0.5); break;
             case 11: deck.post (C::gridScale, 0, 2.0); break;
             case 12: deck.post (C::gridSlide, 0, -10.0); break;

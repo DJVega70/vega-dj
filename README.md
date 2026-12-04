@@ -67,7 +67,8 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 **rekordbox import and track prep**
 - **TOOLS > + Import rekordbox library**: in rekordbox choose File > Export Collection in xml format, then pick that file here. It brings in beat grids (including variable-tempo grids, which become fluid grids), hot cues A-H, memory cues, key, star rating, colour and every playlist (folders become "Folder / Playlist"). Imported tracks skip analysis.
 - **TOOLS > Duplicates** lists the same track found more than once; **TOOLS > Missing files** lists tracks your playlists use that have moved or been deleted. Right-click > "Find moved files in a folder..." relinks them, keeping cues and grids.
-- **Deck prep menu** (click the left part of a deck's title bar, or right-click it): auto hot cues on phrase starts, clear hot cues, halve / double BPM, BPM +/- 0.01, move the grid 10 ms, SET 1.1, fluid grid on / off.
+- **Deleting cues**: right-click (or Shift+click) a hot cue pad on screen, SHIFT + pad on the DDJ-1000, or Shift + 1-4 / 7-0 on the keyboard. Memory cues: SHIFT + MEMORY on the DDJ-1000 deletes the one you're on.
+- **Deck prep menu** (click the left part of a deck's title bar, or right-click it): auto hot cues on phrase starts, clear hot cues, clear memory cues, halve / double BPM, BPM +/- 0.01, move the grid 10 ms, SET 1.1, fluid grid on / off.
 
 **USB export for CDJs**
 - **TOOLS > + Export to USB for CDJs** (or right-click a playlist > Export to USB for CDJs...): tick playlists, choose the USB drive, Export. Tracks are copied to /Contents, and each gets the analysis players read: beat grid (fluid grids beat by beat), hot cues A-H, memory cues, and the blue, colour and overview waveforms. Playlists appear in a VEGA DJ folder. The export is read back afterwards the way a player reads it, and any problem is listed.

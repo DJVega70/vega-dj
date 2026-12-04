@@ -217,6 +217,7 @@ void Deck::execute (const Command& c)
             if (hotHeld == c.i && hotHeldWasPaused) { isPlaying = false; setPos (hot[(size_t) c.i]); }
             if (hotHeld == c.i) hotHeld = -1;
             break;
+        case Cmd::memoryClear: memory.clear(); memoryIndex = -1; memoryDirty = true; break;
         case Cmd::hotSet:
             if (c.i >= 0 && c.i < numHotCues) hot[(size_t) c.i] = c.d >= 0 ? juce::jlimit (0.0, (double) cur->numFrames - 1.0, c.d * sr) : -1.0;
             break;
