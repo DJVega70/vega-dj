@@ -167,6 +167,7 @@ void Ddj1000::handleDeckNote (int n, int note, bool on)
         case 0x4D: if (on) d.loopAdjustMode.store (d.loopAdjustMode.load() == 2 ? 0 : 2); break;
         case 0x14: if (on) { d.loopAdjustMode.store (0); d.post (C::fourBeatExit); } break;
         case 0x50: if (on) d.post (C::reloop); break;
+        case 0x39: if (on) d.post (C::gridDownbeat); break;      // SHIFT + QUANTIZE: set 1.1 at the playhead
         case 0x35: if (on) { const bool q = ! d.quantize.load(); for (auto& x : engine.decks) x->quantize.store (q); } break;
         case 0x40: if (on) d.slip.store (! d.slip.load()); break;
         case 0x17: if (on) d.vinyl.store (! d.vinyl.load()); break;

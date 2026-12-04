@@ -178,7 +178,7 @@ MainComponent::MainComponent()
         }
     };
     ctl.onBack = [this] { libraryView.back(); };
-    ctl.onView = [this] { bigLibrary = ! bigLibrary; resized(); };
+    ctl.onView = [this] { if (detached && browserWindow) browserWindow->toFront (true); else { bigLibrary = ! bigLibrary; resized(); } };
 
     twoDecks.isOn = [this] { return deckCount == 2; };
     twoDecks.onDown = [this] { setDeckCount (2); };
@@ -187,14 +187,18 @@ MainComponent::MainComponent()
     rec.isOn = [this] { return engine.isRecording(); };
     rec.onDown = [this] { toggleRecording(); };
     settings.onDown = [this] { openSettings(); };
+    detachKey.isOn = [this] { return detached; };
+    detachKey.onDown = [this] { juce::MessageManager::callAsync ([this] { setDetached (! detached); }); };
     mixerKey.isOn = [this] { return showMixer; };
     mixerKey.onDown = [this] { showMixer = ! showMixer; props.getUserSettings()->setValue ("showMixer2", showMixer); resized(); };
-    libraryBig.isOn = [this] { return bigLibrary; };
+    libraryBig.isOn = [this] { return bigLibrary && ! detached; };
     libraryBig.onDown = [this] { bigLibrary = ! bigLibrary; resized(); };
-    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
+    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
     setDeckCount (p->getIntValue ("decks", 2));
+    if (p->getBoolValue ("browserDetached", false))
+        juce::MessageManager::callAsync ([this] { setDetached (true); });
     setWantsKeyboardFocus (true);
     setSize (1600, 940);
     startTimerHz (30);
@@ -203,6 +207,10 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    if (detached && browserWindow != nullptr)
+        props.getUserSettings()->setValue ("browserWindow", browserWindow->getWindowStateAsString());
+    props.getUserSettings()->setValue ("browserDetached", detached);
+    browserWindow.reset();
     pool.removeAllJobs (true, 10000);
     for (int d = 0; d < 4; ++d) saveCues (d);
     library.save();
@@ -212,6 +220,39 @@ MainComponent::~MainComponent()
     props.saveIfNeeded();
     engine.shutdown();
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+void MainComponent::setDetached (bool d)
+{
+    if (d == detached) return;
+    auto* settingsFile = props.getUserSettings();
+    if (d)
+    {
+        removeChildComponent (&libraryView);
+        browserHost.addAndMakeVisible (libraryView);
+        browserWindow = std::make_unique<BrowserWindow> ([this] { juce::MessageManager::callAsync ([this] { setDetached (false); }); });
+        browserWindow->setUsingNativeTitleBar (true);
+        browserWindow->setContentNonOwned (&browserHost, false);
+        browserWindow->setResizable (true, true);
+        browserWindow->setResizeLimits (500, 300, 10000, 10000);
+        const auto state = settingsFile->getValue ("browserWindow");
+        if (state.isEmpty() || ! browserWindow->restoreWindowStateFromString (state))
+            browserWindow->centreWithSize (1200, 720);
+        browserWindow->setVisible (true);
+        browserWindow->toFront (true);
+    }
+    else
+    {
+        if (browserWindow != nullptr)
+            settingsFile->setValue ("browserWindow", browserWindow->getWindowStateAsString());
+        browserWindow.reset();
+        browserHost.removeChildComponent (&libraryView);
+        addAndMakeVisible (libraryView);
+    }
+    detached = d;
+    settingsFile->setValue ("browserDetached", detached);
+    resized();
+    repaint();
 }
 
 void MainComponent::setDeckCount (int n)
@@ -314,6 +355,21 @@ void MainComponent::openSettings()
 void MainComponent::timerCallback()
 {
     engine.releaseRetired();
+    for (int d = 0; d < 4; ++d)
+    {
+        const auto gc = engine.decks[(size_t) d]->gridCounter.load();
+        if (gc != lastGrid[(size_t) d])
+        {
+            lastGrid[(size_t) d] = gc;
+            gridDirtyAt[(size_t) d] = juce::Time::getMillisecondCounter();
+        }
+        if (gridDirtyAt[(size_t) d] != 0 && juce::Time::getMillisecondCounter() - gridDirtyAt[(size_t) d] > 1500)
+        {
+            gridDirtyAt[(size_t) d] = 0;
+            saveCues (d);
+            library.save();
+        }
+    }
     const auto now = juce::Time::getMillisecondCounter();
     for (int i = 0; i < 4; ++i)
     {
@@ -344,19 +400,28 @@ void MainComponent::resized()
         t.removeFromRight (64);    // clock
         settings.setBounds (t.removeFromRight (70)); t.removeFromRight (4);
         rec.setBounds (t.removeFromRight (44)); t.removeFromRight (4);
+        detachKey.setBounds (t.removeFromRight (60)); t.removeFromRight (4);
         libraryBig.setBounds (t.removeFromRight (62)); t.removeFromRight (4);
         mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (12);
         fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
         twoDecks.setBounds (t.removeFromRight (58));
     }
-    const int waveH = bigLibrary ? (deckCount == 4 ? 4 * 32 : 2 * 44) : (deckCount == 4 ? 4 * 56 : 2 * 92);
+    const bool libHere = ! detached;
+    const bool big = bigLibrary && libHere;
+    int waveH = big ? (deckCount == 4 ? 4 * 32 : 2 * 44) : (deckCount == 4 ? 4 * 56 : 2 * 92);
+    if (! libHere)   // browser in its own window: waveforms + decks take the whole screen
+    {
+        const int spare = r.getHeight() - 46;
+        waveH = juce::jlimit (waveH, deckCount == 4 ? 4 * 100 : 2 * 160, spare * 45 / 100);
+    }
     waves.setBounds (r.removeFromTop (waveH));
 
     int deckH = 0;
-    if (! bigLibrary)
+    if (! big)
     {
         const int want = deckCount == 4 ? 2 * 170 : 272;
-        deckH = juce::jmax (deckCount == 4 ? 250 : 200, juce::jmin (want, r.getHeight() - 240));
+        deckH = libHere ? juce::jmax (deckCount == 4 ? 250 : 200, juce::jmin (want, r.getHeight() - 240))
+                        : r.getHeight() - 46;
     }
     auto row = r.removeFromTop (deckH);
     for (auto& d : deckViews) d->setVisible (false);
@@ -381,10 +446,10 @@ void MainComponent::resized()
             layoutDecks (left, row);
         }
     }
-    samplerView.setVisible (! bigLibrary);
-    if (! bigLibrary)
+    samplerView.setVisible (! big);
+    if (! big)
         samplerView.setBounds (r.removeFromTop (46));
-    libraryView.setBounds (r);
+    if (libHere) libraryView.setBounds (r);
 }
 
 void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int> right)

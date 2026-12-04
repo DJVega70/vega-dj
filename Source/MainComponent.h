@@ -36,12 +36,29 @@ private:
     LibraryView libraryView { library, engine };
     SamplerView samplerView { engine };
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
-            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent };
+            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent };
     juce::ThreadPool pool { 2 };
     juce::VBlankAttachment vblank;
     int deckCount = 2;
     bool bigLibrary = false, showMixer = false;
     void layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int> right);
     juce::Rectangle<int> topBar;
-    std::array<juce::uint32, 4> noticeUntil {};
+
+    // detachable browser
+    struct BrowserHost : juce::Component, juce::DragAndDropContainer
+    {
+        void resized() override { if (auto* c = getChildComponent (0)) c->setBounds (getLocalBounds()); }
+    };
+    struct BrowserWindow : juce::DocumentWindow
+    {
+        explicit BrowserWindow (std::function<void()> close)
+            : juce::DocumentWindow ("Vega Productions DJ - Browser", Theme::bg, juce::DocumentWindow::allButtons), onClose (std::move (close)) {}
+        void closeButtonPressed() override { if (onClose) onClose(); }
+        std::function<void()> onClose;
+    };
+    BrowserHost browserHost;
+    std::unique_ptr<BrowserWindow> browserWindow;
+    bool detached = false;
+    void setDetached (bool);
+    std::array<juce::uint32, 4> noticeUntil {}, lastGrid {}, gridDirtyAt {};
 };

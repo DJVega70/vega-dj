@@ -171,6 +171,17 @@ int main (int argc, char** argv)
     renderSeconds (d, 0.05, none);
     check (! d.playing.load() && std::abs (d.posSec.load() - d.cueSec.load()) < 0.01, "CUE while playing returns + pauses");
 
+    // SET 1.1: put the playhead off the grid, then make it the downbeat
+    d.post (Deck::Cmd::pause);
+    d.post (Deck::Cmd::seekSeconds, 0, 20.1234);
+    d.post (Deck::Cmd::gridDownbeat);
+    renderSeconds (d, 0.02, none);
+    {
+        const double barSec = 4 * 60.0 / t->bpm;
+        const double rel = std::fmod (20.1234 - t->firstBeat, barSec);
+        check (juce::jmin (rel, barSec - rel) < 0.001, "SET 1.1 moves the grid so the playhead is a downbeat");
+    }
+
     std::cout << "Sync" << std::endl;
     Deck master (1), follower (2);
     master.prepare (48000.0, 512); follower.prepare (48000.0, 512);

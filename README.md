@@ -20,7 +20,7 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Memory cues: MEMORY stores a cue, SHIFT+SEARCH calls it, SHIFT+MEMORY deletes it.
 - Loops: IN·1/2X, OUT·2X, 4 BEAT/EXIT, RELOOP, and loop in/out adjustment with the jog.
 - Beat jump, SLIP, SLIP REVERSE (cancels after 8 beats), reverse latch, and VINYL mode for scratching, bending and search.
-- Beat grid editing on the jog: SHIFT+top changes the interval, SHIFT+outer ring slides the grid.
+- Beat grid editing: cue to the first downbeat and press SET 1.1 (on screen) or SHIFT+QUANTIZE (on the DDJ-1000), and the grid moves so that spot becomes bar 1, beat 1. On the jog, SHIFT+top changes the interval and SHIFT+outer ring slides the grid. Grid edits are saved with the track.
 
 **Mixer (4 channels, in DDJ-1000 order CH3 CH1 CH2 CH4)**
 - TRIM, 3-band isolator EQ with full kill, PFL CUE, channel fader, crossfader assign (A/THRU/B) and meters.
@@ -44,7 +44,7 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 **Library**
 - Music folders, search (title, artist, BPM, key), sortable columns and History.
 - Analyse all, ID3 tags, drag and drop onto decks and sampler slots.
-- Browse with the rotary selector and press LOAD. The software refuses to load onto a playing deck from the controller, for gig safety.
+- DETACH pops the browser out into its own window, for a second monitor; close that window to dock it back. Browse with the rotary selector and press LOAD. The software refuses to load onto a playing deck from the controller, for gig safety.
 
 **Recording**
 - The master output is recorded to a 24-bit WAV in `Documents\Vega Productions DJ Recordings`.

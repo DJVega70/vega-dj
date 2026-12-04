@@ -291,8 +291,20 @@ void Deck::execute (const Command& c)
         case Cmd::syncSnap: break;   // handled through the sync flag in render
         case Cmd::gridBpm:
             if (cur->bpm > 0) cur->bpm = juce::jlimit (40.0, 250.0, cur->bpm + c.d * 0.01);
+            gridCounter.fetch_add (1);
             break;
-        case Cmd::gridSlide: cur->firstBeat += c.d * 0.001; break;
+        case Cmd::gridSlide: cur->firstBeat += c.d * 0.001; gridCounter.fetch_add (1); break;
+        case Cmd::gridDownbeat:
+        {
+            // make the playhead (e.g. the cue on the first kick) bar 1, beat 1: the grid keeps its tempo and moves so a downbeat lands here
+            const double bl = beatLen();
+            if (bl <= 0) break;
+            const double bar = bl * 4.0;
+            const double origin = here - std::floor (here / bar) * bar;
+            cur->firstBeat = origin / sr;
+            gridCounter.fetch_add (1);
+            break;
+        }
         case Cmd::loopAdjust:
             if (c.i == 1 && loopIn >= 0) loopIn = juce::jlimit (0.0, loopOut > 0 ? loopOut - 64 : (double) cur->numFrames, loopIn + c.d * sr * 0.001);
             if (c.i == 2 && loopOut >= 0) loopOut = juce::jlimit (loopIn + 64, (double) cur->numFrames - 1, loopOut + c.d * sr * 0.001);

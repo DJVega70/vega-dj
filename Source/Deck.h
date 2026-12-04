@@ -41,7 +41,7 @@ public:
         reverseDown, reverseUp, reverseLatch,
         searchHold,
         memoryStore, memoryDelete, memoryPrev, memoryNext,
-        syncSnap, gridBpm, gridSlide, loopAdjust,
+        syncSnap, gridBpm, gridSlide, gridDownbeat, loopAdjust,
         keyboardDown, keyboardUp
     };
     void post (Cmd c, int i = 0, double d = 0.0);
@@ -68,7 +68,7 @@ public:
     std::atomic<double> slipSec { 0.0 };
     std::array<std::atomic<double>, numHotCues> hotSec;
     std::atomic<int> memoryCount { 0 };
-    std::atomic<juce::uint32> loadCounter { 0 };
+    std::atomic<juce::uint32> loadCounter { 0 }, gridCounter { 0 };
     std::atomic<float> peak { 0.0f };
 
     const int index;

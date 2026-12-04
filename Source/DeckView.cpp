@@ -270,6 +270,10 @@ DeckView::DeckView (Engine& e, Ddj1000& c, int i)
         addAndMakeVisible (*k);
     }
     addChildComponent (jumpFwd);
+    gridKey.fontH = 9.0f;
+    gridKey.onDown = [this] { deck.post (C::gridDownbeat); gridFlash = juce::Time::getMillisecondCounter(); };
+    gridKey.isOn = [this] { return juce::Time::getMillisecondCounter() - gridFlash < 400; };
+    addAndMakeVisible (gridKey);
     addAndMakeVisible (tempoFader);
 
     for (int p = 0; p < 8; ++p)
@@ -318,6 +322,7 @@ void DeckView::resized()
     {
         auto h = headerArea;
         auto keys = h.removeFromRight (compact ? 118 : 136).reduced (0, compact ? 3 : 4);
+        gridKey.setBounds (h.removeFromRight (compact ? 46 : 54).reduced (2, compact ? 3 : 4));
         const int kw = keys.getWidth() / 2;
         jumpBack.setBounds (keys.removeFromLeft (kw).reduced (2, 0));
         auto bs = keys.reduced (2, 0);
@@ -343,7 +348,7 @@ void DeckView::resized()
     takeFar (6);
 
     const int bodyH = body.getHeight();
-    const int jogSize = juce::jmin (bodyH, compact ? 96 : 150);
+    const int jogSize = juce::jmin (bodyH, compact ? 130 : 220, body.getWidth() / 3);
     const int smallW = compact ? 40 : 46;
     const int loopW = compact ? 58 : 70;
 
@@ -526,7 +531,7 @@ void DeckView::paint (juce::Graphics& g)
     g.drawRect (getLocalBounds());
     auto t = deck.track();
 
-    auto h = headerArea.withTrimmedRight (compact ? 122 : 140);
+    auto h = headerArea.withTrimmedRight (compact ? 170 : 196);
     // deck number
     auto num = h.removeFromLeft (compact ? 18 : 22);
     g.setColour (col);
