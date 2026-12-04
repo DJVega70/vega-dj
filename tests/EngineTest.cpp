@@ -208,6 +208,63 @@ int main (int argc, char** argv)
     check (std::abs (master.effBpm.load() - follower.effBpm.load()) < 0.3, "tempo matched");
     check (dp < 0.03, "beats phase-locked");
 
+    std::cout << "Phrases" << std::endl;
+    {
+        // 8 bars intro (hats), 16 bars full, 8 bars breakdown (pads, no kick), 16 bars full, 8 bars outro (hats)
+        const double sr = 44100.0, bpm = 124.0, beat = 60.0 / bpm;
+        const int bars = 56;
+        auto t3 = std::make_shared<Track>();
+        t3->sampleRate = sr; t3->numFrames = (juce::int64) (bars * 4 * beat * sr) + 1000;
+        t3->audio.setSize (2, (int) t3->numFrames); t3->audio.clear();
+        juce::Random rng (9);
+        for (juce::int64 i = 0; i < t3->numFrames; ++i)
+        {
+            const double tt = i / sr;
+            const int bar = (int) (tt / (4 * beat));
+            const double tb = std::fmod (tt, beat);
+            const bool kick = (bar >= 8 && bar < 24) || (bar >= 32 && bar < 48);
+            float x = 0;
+            if (kick && tb < 0.15) x += (float) (std::sin (2 * juce::MathConstants<double>::pi * (55 + 120 * std::exp (-tb * 40)) * tb) * std::exp (-tb * 18)) * 0.8f;
+            if (std::fmod (tt + beat * 0.5, beat) < 0.03) x += (rng.nextFloat() - 0.5f) * 0.3f;
+            if (bar >= 24 && bar < 32) x += 0.08f * (float) std::sin (2 * juce::MathConstants<double>::pi * 220.0 * tt);
+            if (bar >= 32 && bar < 48) x *= 1.25f;
+            t3->audio.setSample (0, (int) i, x); t3->audio.setSample (1, (int) i, x);
+        }
+        t3->bpm = bpm; t3->firstBeat = 0.0;
+        auto ph = analysis::detectPhrases (*t3);
+        juce::String seq;
+        for (auto& p : ph) seq << Phrase::name (p.kind) << "(" << juce::String (p.start / (4 * beat), 0) << ") ";
+        std::cout << "        " << seq << std::endl;
+        check (! ph.empty() && ph.front().kind == Phrase::intro && std::abs (ph.front().end - 8 * 4 * beat) < 0.1, "INTRO = first 8 bars");
+        bool down = false;
+        for (auto& p : ph) if (p.kind == Phrase::down && std::abs (p.start - 24 * 4 * beat) < 0.1 && std::abs (p.end - 32 * 4 * beat) < 0.1) down = true;
+        check (down, "DOWN = the 8-bar breakdown");
+        check (ph.back().kind == Phrase::outro, "OUTRO at the end");
+
+        // PHRASE SYNC: follower starts at the same place in its 8-bar phrase as the master
+        Deck m (0), f (1);
+        m.prepare (48000.0, 512); f.prepare (48000.0, 512);
+        auto t4 = std::make_shared<Track> (); t4->sampleRate = sr; t4->numFrames = t3->numFrames; t4->audio.makeCopyOf (t3->audio); t4->bpm = bpm; t4->firstBeat = 0;
+        m.load (t3); f.load (t4);
+        std::vector<float> L (512), R (512);
+        SyncRef none;
+        m.render (L.data(), R.data(), 512, none); f.render (L.data(), R.data(), 512, none);
+        m.keylock.store (false); f.keylock.store (false);
+        m.post (Deck::Cmd::seekSeconds, 0, 37.0 * beat);
+        m.post (Deck::Cmd::play);
+        for (int b = 0; b < 4; ++b) m.render (L.data(), R.data(), 512, none);
+        f.post (Deck::Cmd::seekSeconds, 0, 64.0 * beat);          // cued on a phrase start
+        f.sync.store (true);
+        f.post (Deck::Cmd::play);
+        SyncRef ref { true, m.effBpm.load(), m.phase.load(), 0.0, true };
+        { const double bb = m.beatPos.load(); ref.phraseBeat = bb - std::floor (bb / 32.0) * 32.0; }
+        m.render (L.data(), R.data(), 512, none);
+        f.render (L.data(), R.data(), 512, ref);
+        const double mp = std::fmod (m.beatPos.load(), 32.0), fp = std::fmod (f.beatPos.load(), 32.0);
+        std::cout << "        master phrase beat " << mp << "  follower " << fp << std::endl;
+        check (std::abs (mp - fp) < 0.25, "PHRASE SYNC lands on the master's phrase position");
+    }
+
     std::cout << "Effects" << std::endl;
     {
         juce::Random rng (3);

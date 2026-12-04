@@ -55,6 +55,7 @@ public:
     std::atomic<int> routing { 0 };          // 0 auto (4 outs: master 1/2 + phones 3/4), 1 split mono (phones L / master R)
     std::atomic<float> masterPeakL { 0 }, masterPeakR { 0 }, cpu { 0 };
     std::atomic<int> syncMasterDeck { -1 };
+    std::atomic<bool> phraseSync { false };
     std::atomic<int> numOutputs { 0 };
 
     std::array<SamplerSlot, 16> sampler;

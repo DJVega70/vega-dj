@@ -177,6 +177,11 @@ SyncRef Engine::makeSyncRef()
         r.valid = true;
         r.bpm = decks[(size_t) m]->effBpm.load();
         r.phase = decks[(size_t) m]->phase.load();
+        const double b = decks[(size_t) m]->beatPos.load();
+        r.phraseBeat = b - std::floor (b / 32.0) * 32.0;
+    }
+    r.phraseSync = phraseSync.load();
+    {
     }
     return r;
 }

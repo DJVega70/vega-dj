@@ -399,6 +399,22 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
                 correction = juce::jlimit (-0.04, 0.04, diff * 0.5);
         }
     }
+    // PHRASE SYNC: when a synced deck starts, land it at the same place in its 8-bar phrase as the master
+    if (isPlaying && ! wasPlaying && following && ref.phraseSync && beatLen() > 0 && ! cueHeld && hotHeld < 0)
+    {
+        const double origin = cur->firstBeat * sr;
+        const double myBeats = (playPos() - origin) / beatLen();
+        const double phraseStart = std::floor (myBeats / 32.0) * 32.0;
+        double best = -1, bestDist = 1e9;
+        for (double k : { -32.0, 0.0, 32.0 })
+        {
+            const double cand = phraseStart + k + ref.phraseBeat;
+            if (cand < 0 || origin + cand * beatLen() >= cur->numFrames - sr) continue;
+            if (std::abs (cand - myBeats) < bestDist) { bestDist = std::abs (cand - myBeats); best = cand; }
+        }
+        if (best >= 0) setPos (origin + best * beatLen());
+    }
+    wasPlaying = isPlaying;
     wasSyncing = following;
     baseRate = tempoRatio;
     tempoRatio *= 1.0 + correction;
@@ -592,6 +608,7 @@ void Deck::publish()
     rate.store (tr);
     effBpm.store (cur != nullptr ? cur->bpm * tr : 0.0);
     phase.store (cur != nullptr ? myPhase() : 0.0);
+    beatPos.store (cur != nullptr && beatLen() > 0 ? (playPos() - cur->firstBeat * cur->sampleRate) / beatLen() : 0.0);
     ended.store (cur != nullptr && pos >= cur->numFrames - 2);
 }
 

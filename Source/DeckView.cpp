@@ -191,6 +191,21 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
     g.setColour (col);
     g.fillRect (r.getX(), r.getBottom() - 2, w, 2);
 
+    // phrase band along the bottom of the lane, with labels at each section start
+    for (const auto& ph : t->phrases)
+    {
+        const float x0 = juce::jmax ((float) r.getX(), xFor (ph.start)), x1 = juce::jmin ((float) r.getRight(), xFor (ph.end));
+        if (x1 <= x0) continue;
+        g.setColour (Theme::phrase (ph.kind).withAlpha (0.9f));
+        g.fillRect (x0, (float) r.getBottom() - 6.0f, x1 - x0, 4.0f);
+        const float lx = xFor (ph.start);
+        if (lx >= r.getX() && lx < r.getRight() - 40)
+        {
+            g.setFont (Theme::ui (9.0f, true));
+            g.drawText (Phrase::name (ph.kind), juce::Rectangle<float> (lx + 3, (float) r.getBottom() - 19.0f, 60.0f, 12.0f), juce::Justification::centredLeft);
+        }
+    }
+
     // phrase / beat counter (top left)
     if (t->bpm > 0)
     {
@@ -200,7 +215,11 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
         const int inBar = b >= 0 ? (int) (b % 4) + 1 : 0;
         g.setFont (Theme::mono (11.0f, true));
         g.setColour (Theme::text.withAlpha (0.85f));
-        g.drawText (juce::String (bar) + "." + juce::String (inBar) + "   " + juce::String (16 - (int) ((b >= 0 ? b : 0) % 64) / 4) + " BARS TO PHRASE",
+        juce::String next;
+        int barsTo = 8 - (int) (((b >= 0 ? b : 0) % 32) / 4);
+        for (const auto& ph : t->phrases)
+            if (ph.start > pos + 0.05) { barsTo = (int) std::ceil ((ph.start - pos) / (240.0 / t->bpm) - 0.01); next = Phrase::name (ph.kind); break; }
+        g.drawText (juce::String (bar) + "." + juce::String (inBar) + "   " + juce::String (barsTo) + (next.isNotEmpty() ? " BARS TO " + next : " BARS TO PHRASE"),
                     r.withTrimmedLeft (6).removeFromTop (16), juce::Justification::centredLeft);
     }
 }
@@ -341,7 +360,7 @@ void DeckView::resized()
         loopExit.setBounds (bs.withTrimmedTop (1));
     }
     r.removeFromTop (3);
-    overviewArea = r.removeFromTop (compact ? 26 : 40);
+    overviewArea = r.removeFromTop (compact ? 30 : 48);
     r.removeFromTop (compact ? 4 : 6);
     infoArea = {};
 
@@ -480,6 +499,7 @@ void DeckView::drawOverview (juce::Graphics& g, juce::Rectangle<int> r)
     g.fillRect (r);
     auto t = deck.track();
     if (t == nullptr || t->wLow.empty()) return;
+    auto phraseBar = r.removeFromBottom (compact ? 6 : 11);
     auto wave = r.withTrimmedTop (8);      // top strip: hot cue markers
     if (overviewFor != deck.loadCounter.load() || overviewWidth != wave.getWidth() || ! overviewImage.isValid() || overviewImage.getHeight() != wave.getHeight())
     {
@@ -530,8 +550,22 @@ void DeckView::drawOverview (juce::Graphics& g, juce::Rectangle<int> r)
         juce::Path p; p.addTriangle (x - 4, (float) r.getY(), x + 4, (float) r.getY(), x, (float) r.getY() + 6);
         g.fillPath (p);
     }
+    // phrase bar
+    for (const auto& ph : t->phrases)
+    {
+        const float x0 = xFor (ph.start), x1 = xFor (ph.end);
+        auto seg = juce::Rectangle<float> (x0, (float) phraseBar.getY() + 1, juce::jmax (1.0f, x1 - x0 - 1.0f), (float) phraseBar.getHeight() - 1);
+        g.setColour (Theme::phrase (ph.kind));
+        g.fillRect (seg);
+        if (! compact && seg.getWidth() > 34)
+        {
+            g.setColour (juce::Colours::white);
+            g.setFont (Theme::ui (8.0f, true));
+            g.drawText (Phrase::name (ph.kind), seg.reduced (2, 0), juce::Justification::centredLeft, true);
+        }
+    }
     g.setColour (Theme::red);
-    g.fillRect (px - 1.0f, (float) r.getY(), 2.0f, (float) r.getHeight());
+    g.fillRect (px - 1.0f, (float) r.getY(), 2.0f, (float) r.getHeight() + (float) phraseBar.getHeight());
 }
 
 void DeckView::paint (juce::Graphics& g)

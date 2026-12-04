@@ -222,15 +222,18 @@ MainComponent::MainComponent()
     rec.isOn = [this] { return engine.isRecording(); };
     rec.onDown = [this] { toggleRecording(); };
     settings.onDown = [this] { openSettings(); };
+    phraseKey.isOn = [this] { return engine.phraseSync.load(); };
+    phraseKey.onDown = [this] { engine.phraseSync.store (! engine.phraseSync.load()); props.getUserSettings()->setValue ("phraseSync", engine.phraseSync.load()); };
     detachKey.isOn = [this] { return detached; };
     detachKey.onDown = [this] { juce::MessageManager::callAsync ([this] { setDetached (! detached); }); };
     mixerKey.isOn = [this] { return showMixer; };
     mixerKey.onDown = [this] { showMixer = ! showMixer; props.getUserSettings()->setValue ("showMixer2", showMixer); resized(); };
     libraryBig.isOn = [this] { return bigLibrary && ! detached; };
     libraryBig.onDown = [this] { bigLibrary = ! bigLibrary; resized(); };
-    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
+    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
+    engine.phraseSync.store (p->getBoolValue ("phraseSync", false));
     setDeckCount (p->getIntValue ("decks", 2));
     if (p->getBoolValue ("browserDetached", false))
         juce::MessageManager::callAsync ([this] { setDetached (true); });
@@ -347,6 +350,7 @@ void MainComponent::loadToDeck (int d, const juce::File& f, bool fromController)
             }
             if (t->energy <= 0) analysis::computeEnergy (*t);
             analysis::computeWaveform (*t);
+            t->phrases = analysis::detectPhrases (*t);
         }
         juce::MessageManager::callAsync ([this, d, f, t]
         {
@@ -398,6 +402,7 @@ void MainComponent::timerCallback()
         {
             lastGrid[(size_t) d] = gc;
             gridDirtyAt[(size_t) d] = juce::Time::getMillisecondCounter();
+            if (auto t = engine.decks[(size_t) d]->track()) t->phrases = analysis::detectPhrases (*t);   // phrases follow the grid
         }
         if (gridDirtyAt[(size_t) d] != 0 && juce::Time::getMillisecondCounter() - gridDirtyAt[(size_t) d] > 1500)
         {
@@ -440,7 +445,8 @@ void MainComponent::resized()
         libraryBig.setBounds (t.removeFromRight (62)); t.removeFromRight (4);
         mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (12);
         fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
-        twoDecks.setBounds (t.removeFromRight (58));
+        twoDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (12);
+        phraseKey.setBounds (t.removeFromRight (90));
     }
     const bool libHere = ! detached;
     const bool big = bigLibrary && libHere;
@@ -506,7 +512,7 @@ void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int>
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::bg);
-    auto t = topBar.reduced (12, 0).withRight (twoDecks.getX() - 12);
+    auto t = topBar.reduced (12, 0).withRight (phraseKey.getX() - 12);
     g.setColour (Theme::panel);
     g.fillRect (topBar);
     g.setColour (Theme::line);

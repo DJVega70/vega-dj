@@ -4,6 +4,15 @@
 #include <memory>
 #include <vector>
 
+/** A phrase section (8-bar blocks merged): what rekordbox calls Intro / Up / Down / Chorus / Outro. */
+struct Phrase
+{
+    enum Kind { intro = 0, up, down, chorus, outro, count };
+    int kind = intro;
+    double start = 0, end = 0;     // seconds
+    static const char* name (int k) { static const char* n[] { "INTRO", "UP", "DOWN", "CHORUS", "OUTRO" }; return n[k < 0 || k >= count ? 0 : k]; }
+};
+
 /** A decoded track in memory, with its analysis (beat grid, key, coloured waveform). */
 struct Track
 {
@@ -23,6 +32,7 @@ struct Track
 
     std::vector<double> hotCues = std::vector<double> (16, -1.0);   // seconds, -1 = empty
     std::vector<double> memoryCues;                                 // seconds
+    std::vector<Phrase> phrases;                                    // filled by detectPhrases (message thread)
 
     double lengthSeconds() const { return numFrames / sampleRate; }
     double beatFrames() const { return bpm > 0 ? 60.0 / bpm * sampleRate : 0.0; }
@@ -38,6 +48,8 @@ namespace analysis
     void detectBeats (Track&, double minBpm = 78.0);
     void detectKey (Track&);
     void computeEnergy (Track&);
+    /** 8-bar phrase analysis on the beat grid. Needs bpm + firstBeat. Cheap: rerun after a grid edit. */
+    std::vector<Phrase> detectPhrases (const Track&);
 
     juce::String keyName (int key);       // "Am", "C#"
     juce::String camelot (int key);       // "8A"

@@ -12,6 +12,8 @@ struct SyncRef
     bool valid = false;
     double bpm = 0.0;      // effective (playing) tempo
     double phase = 0.0;    // 0..1 within the beat
+    double phraseBeat = 0.0;   // master's beat position inside its 8-bar phrase (0..32)
+    bool phraseSync = false;
 };
 
 /** One player deck. Control methods are thread-safe (UI + MIDI threads); render() runs on the audio thread. */
@@ -65,7 +67,7 @@ public:
     // ---------- state (published by the audio thread)
     std::atomic<double> posSec { 0.0 }, cueSec { 0.0 }, loopInSec { -1.0 }, loopOutSec { -1.0 }, rate { 1.0 }, effBpm { 0.0 }, phase { 0.0 };
     std::atomic<bool> playing { false }, looping { false }, reversing { false }, slipExcursion { false }, ended { false };
-    std::atomic<double> slipSec { 0.0 };
+    std::atomic<double> slipSec { 0.0 }, beatPos { 0.0 };   // beatPos: beats since the grid's 1.1
     std::array<std::atomic<double>, numHotCues> hotSec;
     std::atomic<int> memoryCount { 0 };
     std::atomic<juce::uint32> loadCounter { 0 }, gridCounter { 0 };
@@ -122,7 +124,7 @@ private:
     int searchDir = 0;
     double scratchRate = 0, bend = 0, lastRate = 1.0;
     bool wasExcursion = false; double slipPos = 0;
-    bool wasSyncing = false;
+    bool wasSyncing = false, wasPlaying = false;
     double baseRate = 1.0;
     bool memoryDirty = true;
     bool keyboardHeld = false;

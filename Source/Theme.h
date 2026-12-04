@@ -46,6 +46,13 @@ namespace Theme
         return c[i & 7];
     }
 
+    /** Phrase colours: INTRO, UP, DOWN, CHORUS, OUTRO. */
+    inline juce::Colour phrase (int k)
+    {
+        static const juce::Colour c[] { juce::Colour (0xffd9443a), juce::Colour (0xff7b5cff), juce::Colour (0xffc98a2a), juce::Colour (0xff3cb35a), juce::Colour (0xff2f8cff) };
+        return c[juce::jlimit (0, 4, k)];
+    }
+
     /** Track colour tags (0 = none). */
     inline juce::Colour trackColour (int i)
     {

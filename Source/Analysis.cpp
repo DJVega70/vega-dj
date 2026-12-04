@@ -290,6 +290,74 @@ void computeEnergy (Track& t)
     t.energy = juce::jlimit (1, 10, (int) std::lround ((db + 24.0) / 16.0 * 9.0 + 1.0));
 }
 
+std::vector<Phrase> detectPhrases (const Track& t)
+{
+    std::vector<Phrase> out;
+    if (t.bpm <= 0 || t.numFrames <= 0) return out;
+    const double beat = 60.0 / t.bpm;
+    const double block = beat * 32.0;                       // 8 bars
+    const double len = t.lengthSeconds();
+    const double first = std::fmod (t.firstBeat, block);   // first phrase line at/after 0
+    std::vector<double> starts;
+    if (first > 0.5) starts.push_back (0.0);
+    for (double s0 = first; s0 < len - 1.0; s0 += block) starts.push_back (s0);
+    if (starts.size() < 2) return out;
+
+    // per block: full-band RMS and low-band (kick / bass) RMS
+    const float a = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 120.0f / (float) t.sampleRate);
+    auto* L = t.audio.getReadPointer (0);
+    auto* R = t.audio.getReadPointer (1);
+    const size_t n = starts.size();
+    std::vector<double> full (n, 0.0), low (n, 0.0);
+    for (size_t b = 0; b < n; ++b)
+    {
+        const auto i0 = (juce::int64) (starts[b] * t.sampleRate);
+        const auto i1 = juce::jmin (t.numFrames, (juce::int64) ((b + 1 < n ? starts[b + 1] : len) * t.sampleRate));
+        double ef = 0, el = 0; float lp = 0, lp2 = 0; juce::int64 cnt = 0;
+        for (juce::int64 i = i0; i < i1; i += 2)
+        {
+            const float x = 0.5f * (L[i] + R[i]);
+            lp += a * (x - lp); lp2 += a * (lp - lp2);
+            ef += x * x; el += lp2 * lp2; ++cnt;
+        }
+        full[b] = std::sqrt (ef / juce::jmax ((juce::int64) 1, cnt));
+        low[b] = std::sqrt (el / juce::jmax ((juce::int64) 1, cnt));
+    }
+    auto median = [] (std::vector<double> v) { std::sort (v.begin(), v.end()); return v[v.size() / 2]; };
+    const double medFull = juce::jmax (1.0e-6, median (full)), medLow = juce::jmax (1.0e-6, median (low));
+    std::vector<int> kind (n, Phrase::chorus);
+    auto isFull = [&] (size_t b) { return low[b] > 0.6 * medLow && full[b] > 0.75 * medFull; };
+
+    size_t firstFull = 0; while (firstFull < n && ! isFull (firstFull)) ++firstFull;
+    size_t lastFull = n; while (lastFull > 0 && ! isFull (lastFull - 1)) --lastFull;
+    if (firstFull >= lastFull) { firstFull = 0; lastFull = n; }
+
+    // loudest full blocks = CHORUS, other full blocks = UP, kick-less middle blocks = DOWN
+    std::vector<double> fullLevels;
+    for (size_t b = firstFull; b < lastFull; ++b) if (isFull (b)) fullLevels.push_back (full[b]);
+    std::sort (fullLevels.begin(), fullLevels.end());
+    const double chorusLevel = fullLevels.empty() ? 0.0 : fullLevels[(size_t) (fullLevels.size() * 0.45)];
+    for (size_t b = 0; b < n; ++b)
+    {
+        if (b < firstFull) kind[b] = Phrase::intro;
+        else if (b >= lastFull) kind[b] = Phrase::outro;
+        else if (low[b] < 0.45 * medLow) kind[b] = Phrase::down;
+        else if (! isFull (b) || full[b] < chorusLevel) kind[b] = Phrase::up;
+        else kind[b] = Phrase::chorus;
+    }
+    // the block right after a breakdown that is not yet full is the build: UP
+    for (size_t b = 1; b < n; ++b)
+        if (kind[b - 1] == Phrase::down && kind[b] == Phrase::chorus && full[b] < medFull) kind[b] = Phrase::up;
+
+    for (size_t b = 0; b < n; ++b)
+    {
+        const double e = b + 1 < n ? starts[b + 1] : len;
+        if (! out.empty() && out.back().kind == kind[b]) out.back().end = e;
+        else out.push_back ({ kind[b], starts[b], e });
+    }
+    return out;
+}
+
 juce::String keyName (int key)
 {
     if (key < 0) return "-";
