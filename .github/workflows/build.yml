@@ -46,9 +46,19 @@ jobs:
         run: |
           EXTRA=""
           if [ -n "$ASIO_DIR" ]; then EXTRA="-DVEGA_ASIO=ON -DASIO_SDK_DIR=$ASIO_DIR"; echo "Building with ASIO"; fi
-          cmake -B build -G "Visual Studio 17 2022" -A x64 $EXTRA
+          cmake -B build -G "Visual Studio 17 2022" -A x64 -DVEGA_TEST_PLUGIN=ON $EXTRA
       - name: Build
         run: cmake --build build --config Release --target VegaDJ --parallel
+      - name: VST3 scan check (child-process scan, plug-in in a folder with spaces)
+        shell: bash
+        run: |
+          cmake --build build --config Release --target VegaTestGain_VST3 --parallel
+          mkdir -p "plugtest/My Plugins" && cp -r "build/VegaTestGain_artefacts/Release/VST3/Vega Test Gain.vst3" "plugtest/My Plugins/"
+          "build/VegaDJ_artefacts/Release/Vega Productions DJ.exe" --vega-scan-selftest "$(cygpath -w "$PWD/plugtest/My Plugins")" "$(cygpath -w "$PWD/scan report.txt")" || true
+          for i in $(seq 1 60); do [ -f "scan report.txt" ] && break; sleep 2; done
+          cat "scan report.txt"
+          grep -q "^Vega Test Gain" "scan report.txt"
+          ! grep -q "SKIPPED.*Vega Test Gain" "scan report.txt"
       - name: USB export helper check (reads its own empty export back)
         shell: bash
         run: |

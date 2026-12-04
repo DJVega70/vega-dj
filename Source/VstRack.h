@@ -26,6 +26,7 @@ public:
     /** In the scanner process: describe the plug-ins in one file, written as XML. */
     static bool scanOneFile (const juce::String& pluginFile, const juce::File& out);
     static constexpr const char* scanArg = "--vega-scan-plugin";
+    static constexpr const char* scanSelfTestArg = "--vega-scan-selftest";   // CI: scan a folder through child processes, write the counts
     int skippedCount() const { return known.getBlacklistedFiles().size(); }
     void load (int unit, const juce::PluginDescription&, std::function<void (const juce::String& error)> done = {});
     void unload (int unit);

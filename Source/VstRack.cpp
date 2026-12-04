@@ -30,7 +30,8 @@ void VstRack::scan (const juce::StringArray& extra, const juce::File& scanner, s
             const auto out = juce::File::createTempFile (".xml");
             juce::ChildProcess p;
             bool ok = false;
-            if (p.start (juce::StringArray { scanner.getFullPathName(), scanArg, file.quoted(), out.getFullPathName().quoted() }, 0))
+            // plain arguments: ChildProcess quotes the ones with spaces itself (pre-quoting broke every path on Windows)
+            if (p.start (juce::StringArray { scanner.getFullPathName(), scanArg, file, out.getFullPathName() }, 0))
             {
                 // give a slow plug-in 60 s; keep the Cancel button responsive
                 for (int t = 0; t < 600 && p.isRunning(); ++t)
@@ -53,8 +54,12 @@ void VstRack::scan (const juce::StringArray& extra, const juce::File& scanner, s
     }
 }
 
-bool VstRack::scanOneFile (const juce::String& file, const juce::File& out)
+bool VstRack::scanOneFile (const juce::String& fileArg, const juce::File& outArg)
 {
+    // tolerate stray quotes / escapes around the paths
+    auto tidy = [] (juce::String s) { return s.replace ("\\\"", "\"").trim().unquoted().trimCharactersAtStart ("\"").trimCharactersAtEnd ("\""); };
+    const auto file = tidy (fileArg);
+    const juce::File out (tidy (outArg.getFullPathName()));
     VstRack r;
     juce::OwnedArray<juce::PluginDescription> found;
     for (auto* f : r.formats.getFormats())

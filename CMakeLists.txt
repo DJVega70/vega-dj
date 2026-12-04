@@ -67,6 +67,8 @@ else()
     message(WARNING "cargo not found: the USB export helper won't be built (USB export needs VegaUsbExport next to the app)")
 endif()
 
+option(VEGA_TEST_PLUGIN "Build the tiny test VST3 (self-tests)" OFF)
+
 option(VEGA_ASIO "Build with ASIO support (needs ASIO_SDK_DIR)" OFF)
 
 juce_add_gui_app(VegaDJ
@@ -185,18 +187,6 @@ if (VEGA_TESTS)
     target_compile_definitions(VegaDJTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
     target_link_libraries(VegaDJTest PRIVATE rubberband_single vega_link vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
                           juce::juce_dsp juce::juce_audio_processors juce::juce_recommended_config_flags)
-    # tiny VST3 the self-test hosts
-    juce_add_plugin(VegaTestGain
-        PRODUCT_NAME "Vega Test Gain"
-        COMPANY_NAME "Vega Productions"
-        BUNDLE_ID com.vegaproductions.testgain
-        PLUGIN_MANUFACTURER_CODE Vega
-        PLUGIN_CODE VtGn
-        FORMATS VST3
-        IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE)
-    target_sources(VegaTestGain PRIVATE tests/TestGainPlugin.cpp)
-    target_compile_definitions(VegaTestGain PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
-    target_link_libraries(VegaTestGain PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
     add_dependencies(VegaDJTest VegaTestGain_VST3)
     target_compile_definitions(VegaDJTest PRIVATE VEGA_TEST_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:VegaTestGain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 endif()
@@ -209,4 +199,19 @@ if (VEGA_HAVE_USB_HELPER)
         add_dependencies(VegaDJTest VegaUsbExport)
         target_compile_definitions(VegaDJTest PRIVATE VEGA_USB_HELPER_EXE="${VEGA_USB_EXE}")
     endif()
+endif()
+
+if (VEGA_TESTS OR VEGA_TEST_PLUGIN)
+# tiny VST3 the self-test hosts
+juce_add_plugin(VegaTestGain
+    PRODUCT_NAME "Vega Test Gain"
+    COMPANY_NAME "Vega Productions"
+    BUNDLE_ID com.vegaproductions.testgain
+    PLUGIN_MANUFACTURER_CODE Vega
+    PLUGIN_CODE VtGn
+    FORMATS VST3
+    IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE)
+target_sources(VegaTestGain PRIVATE tests/TestGainPlugin.cpp)
+target_compile_definitions(VegaTestGain PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(VegaTestGain PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()

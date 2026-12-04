@@ -331,6 +331,12 @@ MainComponent::MainComponent()
     engine.link.enable (p->getBoolValue ("linkOn", false));
     vstRack.onUnitChanging = [this] (int u) { editorWindows[(size_t) u].reset(); };
     if (auto xml = juce::parseXML (pluginListFile())) vstRack.known.recreateFromXml (*xml);
+    if (p->getIntValue ("vstScanVersion", 1) < 2)
+    {
+        // scans before build 19 wrongly skipped every plug-in on Windows: forget those, the next scan retries them
+        vstRack.known.clearBlacklistedFiles();
+        p->setValue ("vstScanVersion", 2);
+    }
     if (auto xml = p->getXmlValue ("vstRack")) vstRack.restoreState (*xml);
     setDeckCount (p->getIntValue ("decks", 2));
     if (p->getBoolValue ("browserDetached", false))
