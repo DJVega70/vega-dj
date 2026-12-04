@@ -50,6 +50,23 @@ if (WIN32)
     endif()
 endif()
 
+# USB export helper (Rust, uses rekordcrate - MPL-2.0) - writes the rekordbox device database for CDJs
+option(VEGA_USB_HELPER "Build the USB export helper (needs Rust / cargo)" ON)
+find_program(CARGO_EXE cargo)
+if (VEGA_USB_HELPER AND CARGO_EXE)
+    set(VEGA_USB_TARGET_DIR ${CMAKE_BINARY_DIR}/usb-export)
+    set(VEGA_USB_EXE ${VEGA_USB_TARGET_DIR}/release/VegaUsbExport${CMAKE_EXECUTABLE_SUFFIX})
+    add_custom_target(VegaUsbExport ALL
+        COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${VEGA_USB_TARGET_DIR}
+                ${CARGO_EXE} build --release --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/tools/usb-export/Cargo.toml
+        BYPRODUCTS ${VEGA_USB_EXE}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tools/usb-export
+        USES_TERMINAL)
+    set(VEGA_HAVE_USB_HELPER ON)
+else()
+    message(WARNING "cargo not found: the USB export helper won't be built (USB export needs VegaUsbExport next to the app)")
+endif()
+
 option(VEGA_ASIO "Build with ASIO support (needs ASIO_SDK_DIR)" OFF)
 
 juce_add_gui_app(VegaDJ
@@ -73,7 +90,7 @@ target_sources(VegaDJ PRIVATE
     Source/LibraryView.cpp
     Source/MainComponent.cpp
     Source/Stems.cpp
-    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp
+    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp Source/UsbExport.cpp
     Source/MidiLearn.cpp)
 
 target_compile_definitions(VegaDJ PRIVATE
@@ -164,7 +181,7 @@ endif()
 option(VEGA_TESTS "Build the engine self-test" OFF)
 if (VEGA_TESTS)
     juce_add_console_app(VegaDJTest PRODUCT_NAME "VegaDJTest")
-    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Library.cpp Source/Stems.cpp Source/StemSeparator.cpp)
+    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Library.cpp Source/UsbExport.cpp Source/Stems.cpp Source/StemSeparator.cpp)
     target_compile_definitions(VegaDJTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
     target_link_libraries(VegaDJTest PRIVATE rubberband_single vega_link vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
                           juce::juce_dsp juce::juce_audio_processors juce::juce_recommended_config_flags)
@@ -182,4 +199,14 @@ if (VEGA_TESTS)
     target_link_libraries(VegaTestGain PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
     add_dependencies(VegaDJTest VegaTestGain_VST3)
     target_compile_definitions(VegaDJTest PRIVATE VEGA_TEST_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:VegaTestGain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+endif()
+
+if (VEGA_HAVE_USB_HELPER)
+    add_dependencies(VegaDJ VegaUsbExport)
+    add_custom_command(TARGET VegaDJ POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy ${VEGA_USB_EXE} "$<TARGET_FILE_DIR:VegaDJ>/")
+    if (TARGET VegaDJTest)
+        add_dependencies(VegaDJTest VegaUsbExport)
+        target_compile_definitions(VegaDJTest PRIVATE VEGA_USB_HELPER_EXE="${VEGA_USB_EXE}")
+    endif()
 endif()

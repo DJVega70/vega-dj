@@ -27,6 +27,7 @@ private:
     void openSettings();
     void openMidiLearn();
     void openVstRack();
+    void exportUsb (int playlist);
     void scanPlugins (std::function<void()> then);
     void openPluginEditor (int unit);
     juce::File pluginListFile();

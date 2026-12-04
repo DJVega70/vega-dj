@@ -54,6 +54,7 @@ public:
     std::function<int()> pickDeck;           // first free deck for double-click
     std::function<SuggestRef()> suggestRef;  // what is playing now (for SUGGESTED)
     std::function<void (const juce::Array<juce::File>&)> onPrepareStems;
+    std::function<void (int playlist)> onExportUsb;     // -1: choose in the dialog
     void rebuild();
     void showSuggestions() { selectSource ({ SourceType::suggested, 0 }); }
 
@@ -67,7 +68,7 @@ public:
     void fileDragExit (const juce::StringArray&) override { dropRow = -1; sources.repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    enum class SourceType { all, history, suggested, header, playlist, newPlaylist, newCrate, folder, addFolder, duplicates, missing, importRb };
+    enum class SourceType { all, history, suggested, header, playlist, newPlaylist, newCrate, folder, addFolder, duplicates, missing, importRb, exportUsb };
     struct Source { SourceType type; int index; juce::String label; };
 
 private:

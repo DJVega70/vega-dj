@@ -17,3 +17,9 @@ Ableton Link and the Link logo are trademarks of Ableton AG.
 ## VST3 hosting
 Uses JUCE's VST3 hosting and the VST3 SDK headers included with JUCE (Steinberg Media Technologies GmbH, under the SDK's own licence).
 VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+## rekordcrate (USB export helper)
+https://github.com/Holzhaus/rekordcrate (commit 82a6077), Mozilla Public License 2.0. Copyright Jan Holthuis and contributors.
+Used by VegaUsbExport to write and read the Pioneer device database (export.pdb). The source is available at the link above.
+The rekordbox export format was reverse-engineered by James Elliott, Henry Betts, Fabian Lesniak and others
+(https://djl-analysis.deepsymmetry.org/rekordbox-export-analysis/). rekordbox, CDJ and Pioneer DJ are trademarks of AlphaTheta Corporation.

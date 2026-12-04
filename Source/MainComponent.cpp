@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "UsbExport.h"
 
 namespace
 {
@@ -256,6 +257,7 @@ MainComponent::MainComponent()
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
     libraryView.onPrepareStems = [this] (const juce::Array<juce::File>& files) { for (auto& f : files) prepareStems (f, false); };
+    libraryView.onExportUsb = [this] (int playlist) { exportUsb (playlist); };
     miniMixer.stemsReady = [this] (int d) { auto t = engine.decks[(size_t) d]->track(); return t != nullptr && t->stems.load() != nullptr; };
     miniMixer.onPrepareStems = [this] (int d) { if (auto t = engine.decks[(size_t) d]->track()) { stemModelDeclined = false; prepareStems (t->file, true); } };
     libraryView.suggestRef = [this]
@@ -900,6 +902,142 @@ void MainComponent::openVstRack()
     rackWindow->centreWithSize (rackWindow->getWidth(), rackWindow->getHeight());
     rackWindow->setVisible (true);
     if (vstRack.known.getNumTypes() == 0) scanPlugins ({});
+}
+
+void MainComponent::exportUsb (int preselect)
+{
+    struct ExportView : juce::Component
+    {
+        ExportView (MainComponent& m, int pre) : main (m)
+        {
+            auto& lib = main.library;
+            for (int i = 0; i < (int) lib.playlists.size(); ++i)
+            {
+                auto* t = toggles.add (new juce::ToggleButton (lib.playlists[(size_t) i].name + "   (" + juce::String ((int) lib.playlists[(size_t) i].files.size()) + ")"));
+                t->setToggleState (i == pre || (pre < 0 && lib.playlists.size() == 1), juce::dontSendNotification);
+                list.addAndMakeVisible (t);
+            }
+            whole.setButtonText ("Whole collection  (" + juce::String ((int) lib.tracks.size()) + " tracks, as one playlist)");
+            list.addAndMakeVisible (whole);
+            viewport.setViewedComponent (&list, false);
+            addAndMakeVisible (viewport);
+            drive.setButtonText ("Choose the USB drive...");
+            drive.onClick = [this]
+            {
+                chooser = std::make_unique<juce::FileChooser> ("USB drive for the CDJs (FAT32 or exFAT)", target);
+                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
+                {
+                    if (fc.getResult().isDirectory()) { target = fc.getResult(); repaint(); }
+                });
+            };
+            go.setButtonText ("Export");
+            go.onClick = [this] { start(); };
+            cancel.setButtonText ("Cancel");
+            cancel.onClick = [this] { if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState (0); };
+            for (auto* b : { &drive, &go, &cancel }) addAndMakeVisible (b);
+            setSize (560, 460);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16);
+            r.removeFromTop (48);
+            auto bottom = r.removeFromBottom (32);
+            cancel.setBounds (bottom.removeFromRight (90)); bottom.removeFromRight (8);
+            go.setBounds (bottom.removeFromRight (110));
+            r.removeFromBottom (10);
+            auto d = r.removeFromBottom (30);
+            drive.setBounds (d.removeFromLeft (190));
+            infoArea = r.removeFromBottom (40);
+            viewport.setBounds (r.withTrimmedBottom (6));
+            int y = 0;
+            for (auto* t : toggles) { t->setBounds (0, y, r.getWidth() - 16, 26); y += 26; }
+            whole.setBounds (0, y + 6, r.getWidth() - 16, 26);
+            list.setSize (r.getWidth() - 12, y + 40);
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (Theme::panel);
+            auto r = getLocalBounds().reduced (16);
+            g.setColour (Theme::gold);
+            g.setFont (Theme::ui (16.0f, true));
+            g.drawText ("EXPORT TO USB FOR CDJs", r.removeFromTop (24), juce::Justification::centredLeft);
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (11.0f));
+            g.drawText ("Playlists go into a VEGA DJ folder on the stick, with beat grids, hot cues, memory cues and waveforms.", r.removeFromTop (20), juce::Justification::centredLeft, true);
+            auto info = infoArea;
+            g.setColour (target.isDirectory() ? Theme::text : Theme::textDim);
+            g.drawText (target.isDirectory() ? "To: " + target.getFullPathName() : juce::String ("No drive chosen yet"), info.removeFromTop (20), juce::Justification::centredLeft, true);
+            g.setColour (Theme::textFaint);
+            g.drawText ("A stick rekordbox already exported to is added to - nothing on it is removed.", info, juce::Justification::centredLeft, true);
+        }
+        void start()
+        {
+            std::vector<usb::Playlist> pls;
+            auto& lib = main.library;
+            for (int i = 0; i < toggles.size(); ++i)
+                if (toggles[i]->getToggleState() && i < (int) lib.playlists.size())
+                    pls.push_back ({ lib.playlists[(size_t) i].name, lib.playlists[(size_t) i].files });
+            if (whole.getToggleState())
+            {
+                usb::Playlist all { "Collection", {} };
+                for (auto& t : lib.tracks) all.files.push_back (t.file);
+                pls.push_back (std::move (all));
+            }
+            if (pls.empty()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "USB export", "Tick at least one playlist."); return; }
+            if (! target.isDirectory()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "USB export", "Choose the USB drive first."); return; }
+            struct Job : juce::ThreadWithProgressWindow
+            {
+                Job (MainComponent& m, juce::File t, std::vector<usb::Playlist> p)
+                    : juce::ThreadWithProgressWindow ("Exporting to USB...", true, true), main (m), target (std::move (t)), pls (std::move (p)) {}
+                void run() override
+                {
+                    result = usb::exportPlaylists (target, pls, main.library, main.engine.formats, usb::helperExecutable(),
+                                                   [this] (double p, const juce::String& s) { setProgress (p); setStatusMessage (s); return ! threadShouldExit(); });
+                }
+                void threadComplete (bool) override
+                {
+                    auto r = result;
+                    juce::MessageManager::callAsync ([r, this]
+                    {
+                        juce::String msg;
+                        if (r.ok) msg << r.tracks << " tracks and " << r.playlists << " playlists on the stick (" << r.copied << " files copied).\n"
+                                      << "Eject the drive before unplugging it.";
+                        else msg << "The export didn't finish: " << r.error;
+                        if (! r.warnings.isEmpty()) msg << "\n\n" << r.warnings.joinIntoString ("\n");
+                        juce::AlertWindow::showMessageBoxAsync (r.ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon, "USB export", msg);
+                        main.library.save();
+                        delete this;
+                    });
+                }
+                MainComponent& main;
+                juce::File target;
+                std::vector<usb::Playlist> pls;
+                usb::Result result;
+            };
+            main.props.getUserSettings()->setValue ("usbTarget", target.getFullPathName());
+            (new Job (main, target, std::move (pls)))->launchThread();
+            if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState (1);
+        }
+        MainComponent& main;
+        juce::OwnedArray<juce::ToggleButton> toggles;
+        juce::ToggleButton whole;
+        juce::Component list;
+        juce::Viewport viewport;
+        juce::TextButton drive, go, cancel;
+        juce::Rectangle<int> infoArea;
+        juce::File target;
+        std::unique_ptr<juce::FileChooser> chooser;
+    };
+    auto* v = new ExportView (*this, preselect);
+    v->target = juce::File (props.getUserSettings()->getValue ("usbTarget"));
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (v);
+    o.dialogTitle = "Vega Productions DJ - USB export";
+    o.dialogBackgroundColour = Theme::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
 }
 
 void MainComponent::openSettings()

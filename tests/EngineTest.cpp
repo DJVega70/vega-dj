@@ -7,6 +7,7 @@
 #include "../Source/VstRack.h"
 #include "../Source/LinkSync.h"
 #include "../Source/Library.h"
+#include "../Source/UsbExport.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -532,6 +533,47 @@ int main (int argc, char** argv)
             lib.tracks = { lib.infoFor (a), lib.infoFor (dup), lib.infoFor (b) };
             const auto d = lib.findDuplicates();
             check (d.size() == 1 && d[0].size() == 2, "duplicate finder");
+
+            // ---- USB export for CDJs, read back through rekordcrate (the helper's verify)
+           #ifdef VEGA_USB_HELPER_EXE
+            std::cout << "USB export (CDJ)" << std::endl;
+            check (usb::anlzFolder ("/Contents/Loopmasters/UnknownAlbum/Demo Track 1.mp3") == "P016/0000875E", "analysis folder hash matches rekordbox");
+            auto stick = home.getChildFile ("USB");
+            stick.createDirectory();
+            const juce::File helper (VEGA_USB_HELPER_EXE);
+            auto run = [&] (std::vector<usb::Playlist> pls) { return usb::exportPlaylists (stick, pls, lib, fm, helper, {}); };
+            auto r1 = run ({ { "Friday Set", { a, b } } });
+            std::cout << "        " << r1.tracks << " tracks, " << r1.playlists << " playlists, " << r1.copied << " copied  " << r1.error << std::endl;
+            for (auto& w : r1.warnings) std::cout << "        warning: " << w << std::endl;
+            check (r1.ok && r1.tracks == 2 && r1.playlists == 1, "export written and read back by rekordcrate");
+            auto v = juce::JSON::parse (r1.verifyJson);
+            juce::var ta2, tb2;
+            if (auto* arr = v["tracks"].getArray()) for (auto& t : *arr) (t["title"].toString() == "Deep One" ? ta2 : tb2) = t;
+            check (ta2.isObject() && (bool) ta2["audio"] && stick.getChildFile ("Contents/Artist A/Artist A - Deep One.wav").existsAsFile(), "audio copied to /Contents/<artist>/");
+            check ((int) ta2["DAT_beats"] > 100 && (int) ta2["first_beat_number"] >= 1, "beat grid in the DAT (" + ta2["DAT_beats"].toString() + " beats)");
+            check ((int) ta2["DAT_cues_HotCues"] == 2 && (int) ta2["DAT_cues_MemoryCues"] == 1, "hot cues A + D and the memory cue");
+            const auto xc = juce::JSON::toString (ta2["EXT_xcues_HotCues"], true);
+            check (xc.contains ("8100") && xc.contains ("20000"), "extended hot cues (nxs2) " + xc);
+            check ((int) ta2["preview_columns"] == 400 && std::abs ((int) ta2["detail_columns"] - 60 * 150) < 160 && (int) ta2["color_detail_columns"] == (int) ta2["detail_columns"],
+                   "waveforms: preview, detail, colour");
+            check (std::abs ((double) ta2["tempo"] - 124.0) < 0.01 && ta2["key"].toString() == analysis::keyName (analysis::shiftKey (21, 0)), "BPM + key in the database");
+            check (tb2.isObject() && (int) tb2["DAT_beats"] > 150, "fluid-grid track exported beat by beat");
+            check (juce::JSON::toString (v["playlists"], true).contains ("VEGA DJ / Friday Set"), "playlist under the VEGA DJ folder");
+            // second export adds a playlist and keeps the first
+            auto r2 = run ({ { "Warm Up", { b } } });
+            auto v2 = juce::JSON::parse (r2.verifyJson);
+            check (r2.ok && r2.tracks == 2 && r2.playlists == 2 && v2["playlist_tracks"]["Friday Set"].getArray() != nullptr
+                   && v2["playlist_tracks"]["Friday Set"].getArray()->size() == 2, "re-export keeps earlier playlists, no duplicate tracks");
+            // a stick that rekordbox made: add to it, keep what's there
+            stick.getChildFile ("PIONEER/VegaDJ/manifest.json").deleteFile();
+            auto r3 = run ({ { "Friday Set", { a } } });
+            auto v3 = juce::JSON::parse (r3.verifyJson);
+            std::cout << "        " << juce::JSON::toString (v3["playlists"], true) << "  " << r3.error << std::endl;
+            check (r3.ok && r3.playlists == 3 && juce::JSON::toString (v3["playlists"], true).contains ("Friday Set (Vega)") && r3.tracks == 2,
+                   "rekordbox stick: added to, nothing removed");
+           #else
+            std::cout << "  skip  USB export (helper not built)" << std::endl;
+           #endif
         }
         setenv ("HOME", oldHome.toRawUTF8(), 1);
     }

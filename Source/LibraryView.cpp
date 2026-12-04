@@ -238,6 +238,7 @@ void LibraryView::buildSources()
     sourceItems.push_back ({ SourceType::duplicates, 0, "Duplicates" });
     sourceItems.push_back ({ SourceType::missing, 0, "Missing files" });
     sourceItems.push_back ({ SourceType::importRb, 0, "+ Import rekordbox library" });
+    sourceItems.push_back ({ SourceType::exportUsb, 0, "+ Export to USB for CDJs" });
     if (current.type == SourceType::playlist && current.index >= (int) library.playlists.size()) current = { SourceType::all, 0, {} };
     if (current.type == SourceType::folder && current.index >= library.folders.size()) current = { SourceType::all, 0, {} };
     sources.updateContent();
@@ -564,7 +565,7 @@ void LibraryView::paintSource (int row, juce::Graphics& g, int w, int h, bool)
             g.setColour (Theme::textFaint); g.setFont (Theme::ui (9.5f, true));
             g.drawText (s.label, 8, 0, w - 10, h, juce::Justification::bottomLeft);
             return;
-        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb:
+        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb: case SourceType::exportUsb:
             g.setColour (Theme::accent); g.setFont (Theme::ui (11.5f));
             g.drawText (s.label, 14, 0, w - 16, h, juce::Justification::centredLeft);
             return;
@@ -622,6 +623,9 @@ void LibraryView::sourceClicked (int row, const juce::MouseEvent& e)
             }), true);
             return;
         }
+        case SourceType::exportUsb:
+            if (onExportUsb) onExportUsb (-1);
+            return;
         case SourceType::importRb:
             chooser = std::make_unique<juce::FileChooser> ("rekordbox collection (File > Export Collection in xml format)",
                                                            juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.xml");
@@ -652,9 +656,11 @@ void LibraryView::sourceClicked (int row, const juce::MouseEvent& e)
         juce::PopupMenu m;
         m.addItem (1, "Rename...");
         m.addItem (2, "Delete playlist");
+        m.addItem (3, "Export to USB for CDJs...");
         m.showMenuAsync ({}, [this, s] (int r)
         {
             if (r == 2) library.deletePlaylist (s.index);
+            if (r == 3 && onExportUsb) onExportUsb (s.index);
             if (r == 1)
             {
                 auto* w = new juce::AlertWindow ("Rename", "Name:", juce::MessageBoxIconType::NoIcon);

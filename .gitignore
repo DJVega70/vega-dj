@@ -4,3 +4,4 @@ installer-out/
 dist/
 *.user
 .vs/
+tools/usb-export/target/

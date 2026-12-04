@@ -69,6 +69,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - **TOOLS > Duplicates** lists the same track found more than once; **TOOLS > Missing files** lists tracks your playlists use that have moved or been deleted. Right-click > "Find moved files in a folder..." relinks them, keeping cues and grids.
 - **Deck prep menu** (click the left part of a deck's title bar, or right-click it): auto hot cues on phrase starts, clear hot cues, halve / double BPM, BPM +/- 0.01, move the grid 10 ms, SET 1.1, fluid grid on / off.
 
+**USB export for CDJs**
+- **TOOLS > + Export to USB for CDJs** (or right-click a playlist > Export to USB for CDJs...): tick playlists, choose the USB drive, Export. Tracks are copied to /Contents, and each gets the analysis players read: beat grid (fluid grids beat by beat), hot cues A-H, memory cues, and the blue, colour and overview waveforms. Playlists appear in a VEGA DJ folder. The export is read back afterwards the way a player reads it, and any problem is listed.
+- Exporting again adds playlists (and replaces ones with the same name). A stick that rekordbox exported to is added to; nothing on it is removed.
+- The database is written in the rekordbox format used by CDJ-2000NXS2, CDJ-3000, XDJ and similar players. It hasn't been tried on a player yet, so test a stick at home before a gig.
+
 **Library**
 - Playlists and crates: drag tracks (several at once) onto them, or right-click > Add to playlist. Delete removes tracks from a playlist.
 - Album art (embedded in MP3 / FLAC, or cover.jpg / folder.jpg) in the browser and the deck headers.
@@ -117,6 +122,7 @@ Add `-DJUCE_DIR=C:/path/to/JUCE` to use your own JUCE 8 checkout. For ASIO, add 
 
 ## Not in this stage (planned)
 
+- **USB export** isn't yet checked on real CDJs, and doesn't write the CDJ-3000's 3-band waveform file (.2EX) or rekordbox 7's newer database (OneLibrary).
 - **Streaming services:** Apple Music and Spotify license their catalogues only to partner DJ apps. TIDAL, SoundCloud and Beatport need partner API keys.
 
 ## Notes
