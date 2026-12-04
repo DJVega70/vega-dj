@@ -360,6 +360,45 @@ int main (int argc, char** argv)
             std::cout << "        " << (hq ? "HIGH    " : "STANDARD") << "  clean tone vs artifacts " << juce::String (10.0 * std::log10 ((yy - resid) / resid), 1)
                       << " dB   CPU " << juce::String (ms / 100.0, 1) << " % of one core per deck" << std::endl;
         }
+        // kicks through the real deck path (44.1 kHz track on a 48 kHz device, synced 2.9 % slower, key lock on)
+        auto kick = [] (double t) { return t < 0 || t > 0.25 ? 0.0f : (float) (std::sin (2 * juce::MathConstants<double>::pi * (50 + 160 * std::exp (-t * 35)) * t) * std::exp (-t * 14) * 0.8); };
+        auto tk = std::make_shared<Track>();
+        const double tsr = 44100.0, beat = 60.0 / 124.0;
+        tk->sampleRate = tsr; tk->numFrames = (juce::int64) (tsr * 30); tk->bpm = 124; tk->firstBeat = 0;
+        tk->audio.setSize (2, (int) tk->numFrames);
+        for (int i = 0; i < (int) tk->numFrames; ++i) { const float x = kick (std::fmod (i / tsr, beat)) + 0.08f * (float) std::sin (2 * juce::MathConstants<double>::pi * 220.0 * i / tsr); tk->audio.setSample (0, i, x); tk->audio.setSample (1, i, x); }
+        for (bool hq : { false, true })
+        {
+            Deck::highQualityStretch.store (hq);
+            Deck q (2);
+            q.prepare (sr, 512);
+            q.load (tk);
+            std::vector<float> L (512), R (512), out;
+            q.render (L.data(), R.data(), 512, none);
+            q.tempoRange.store (1); q.tempo.store (-0.29f);
+            q.post (Deck::Cmd::play);
+            for (int b = 0; b < (int) (12 * sr / 512); ++b) { q.render (L.data(), R.data(), 512, none); out.insert (out.end(), L.begin(), L.end()); }
+            std::vector<float> ref ((size_t) (sr * 0.12));
+            for (size_t i = 0; i < ref.size(); ++i) ref[i] = kick (i / sr);
+            const double period = beat / 0.971 * sr;
+            double score = 0; int cnt = 0;
+            for (int k = 4; k < 20; ++k)
+            {
+                double best = 0;
+                for (long off = -1200; off <= 1200; off += 1)
+                {
+                    const long s0 = (long) (k * period) + off;
+                    if (s0 < 0 || s0 + (long) ref.size() >= (long) out.size()) continue;
+                    double xy = 0, xx = 0, yy = 0;
+                    for (size_t i = 0; i < ref.size(); i += 3) { xy += ref[i] * out[(size_t) s0 + i]; xx += ref[i] * ref[i]; yy += out[(size_t) s0 + i] * out[(size_t) s0 + i]; }
+                    best = juce::jmax (best, xy / std::sqrt (xx * yy + 1e-12));
+                }
+                score += best; ++cnt;
+            }
+            score /= juce::jmax (1, cnt);
+            std::cout << "        " << (hq ? "HIGH    " : "STANDARD") << "  kick shape kept " << juce::String (score, 3) << std::endl;
+            if (hq) check (score > 0.9, "HIGH key lock keeps kicks tight (" + juce::String (score, 3) + ", 1.0 = untouched)");
+        }
         Deck::highQualityStretch.store (true);
     }
 
