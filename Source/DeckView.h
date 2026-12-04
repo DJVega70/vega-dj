@@ -62,6 +62,7 @@ public:
 
     std::function<void (int deck, const juce::File&)> onLoadFile;
     std::function<juce::Image (const juce::File&, int)> artFor;
+    std::function<juce::String (int)> stemText;
     std::atomic<bool> loading { false };
     juce::String notice;
 

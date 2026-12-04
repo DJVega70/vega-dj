@@ -13,6 +13,14 @@ struct Phrase
     static const char* name (int k) { static const char* n[] { "INTRO", "UP", "DOWN", "CHORUS", "OUTRO" }; return n[k < 0 || k >= count ? 0 : k]; }
 };
 
+/** Separated stems for a loaded track: vocals + drums, interleaved stereo 16-bit at the track's rate.
+    Instrumental = mix - vocals - drums, so muting is exact when nothing is muted. */
+struct StemAudio
+{
+    std::vector<int16_t> vocals, drums;
+    juce::int64 frames = 0;
+};
+
 /** A decoded track in memory, with its analysis (beat grid, key, coloured waveform). */
 struct Track
 {
@@ -33,6 +41,10 @@ struct Track
     std::vector<double> hotCues = std::vector<double> (16, -1.0);   // seconds, -1 = empty
     std::vector<double> memoryCues;                                 // seconds
     std::vector<Phrase> phrases;                                    // filled by detectPhrases (message thread)
+
+    // stems arrive after loading (message thread sets them once; the audio thread only reads the pointer)
+    std::atomic<StemAudio*> stems { nullptr };
+    std::unique_ptr<StemAudio> stemsOwner;
 
     double lengthSeconds() const { return numFrames / sampleRate; }
     double beatFrames() const { return bpm > 0 ? 60.0 / bpm * sampleRate : 0.0; }

@@ -638,6 +638,19 @@ void DeckView::paint (juce::Graphics& g)
     }
 
     drawOverview (g, overviewArea);
+    if (stemText)
+    {
+        const auto st = stemText (index);
+        if (st.isNotEmpty())
+        {
+            auto tag = overviewArea.withTrimmedTop (9).removeFromTop (14).removeFromRight (110).reduced (2, 0);
+            g.setColour (juce::Colours::black.withAlpha (0.7f));
+            g.fillRect (tag);
+            g.setColour (st == "STEMS" ? Theme::green : (st.contains ("FAILED") ? Theme::red : Theme::yellow));
+            g.setFont (Theme::ui (9.5f, true));
+            g.drawText (st, tag, juce::Justification::centred);
+        }
+    }
     if (notice.isNotEmpty())
     {
         g.setColour (Theme::red);

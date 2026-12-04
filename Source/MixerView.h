@@ -36,6 +36,8 @@ class MiniMixer : public juce::Component
 {
 public:
     explicit MiniMixer (Engine&);
+    std::function<bool (int deck)> stemsReady;
+    std::function<void (int deck)> onPrepareStems;
     void setChannels (std::vector<int> chans) { visible = std::move (chans); resized(); }
     int preferredWidth() const { return 30 + (int) visible.size() * 50; }
     void paint (juce::Graphics&) override;
@@ -48,6 +50,7 @@ private:
     {
         std::unique_ptr<ui::Knob> trim, hi, mid, low, color;
         std::unique_ptr<ui::Key> cue;
+        std::array<std::unique_ptr<ui::Key>, 3> stem;
         std::unique_ptr<ui::Fader> fader;
         juce::Rectangle<int> meter, header;
     };

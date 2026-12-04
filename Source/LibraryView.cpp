@@ -401,9 +401,11 @@ void LibraryView::showTrackMenu (int row)
     juce::PopupMenu smp;
     for (int s = 0; s < 16; ++s) smp.addItem (100 + s, "Slot " + juce::String (s + 1));
     m.addSubMenu ("Load into sampler", smp);
+    m.addItem (70, "Prepare stems");
     m.addItem (50, "Show in folder");
     m.showMenuAsync ({}, [this, f, files] (int r)
     {
+        if (r == 70) { if (onPrepareStems) onPrepareStems (files); return; }
         if (r >= 1 && r <= 4 && onLoad) onLoad (r - 1, f);
         else if (r >= 100 && r < 116) engine.loadSample (r - 100, f);
         else if (r == 50) f.revealToUser();

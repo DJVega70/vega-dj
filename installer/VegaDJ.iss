@@ -38,6 +38,8 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Files]
 Source: "{#SrcDir}\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\VegaStemHelper.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\VegaStemHelperAVX2.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion

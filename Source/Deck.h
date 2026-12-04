@@ -57,6 +57,10 @@ public:
     std::atomic<int> jogScratchTicks { 0 }, jogBendTicks { 0 }, jogSearchTicks { 0 };
     std::atomic<int> loopAdjustMode { 0 };      // 0 off, 1 loop in, 2 loop out (jog moves it)
     std::atomic<float> jogTicksPerRev { 1024.0f };
+    // stems: VOCAL / INST / DRUMS on (true) or muted (false)
+    std::array<std::atomic<bool>, 3> stemOn { true, true, true };
+    enum Stem { vocal = 0, inst, drums };
+
     // pad FX (deck-local beat FX, momentary)
     std::atomic<bool> padFxOn { false };
     std::atomic<int> padFxType { 0 }, padFxBeats { 5 };
@@ -127,6 +131,8 @@ private:
     bool wasSyncing = false, wasPlaying = false;
     double baseRate = 1.0;
     bool memoryDirty = true;
+    float stemGain[3] { 1.0f, 1.0f, 1.0f }, stemTarget[3] { 1.0f, 1.0f, 1.0f };
+    inline void mixStems (double p, float& l, float& r);
     bool keyboardHeld = false;
 
     // time-stretch

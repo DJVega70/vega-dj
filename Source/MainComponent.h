@@ -3,9 +3,10 @@
 #include "MixerView.h"
 #include "LibraryView.h"
 #include "Ddj1000.h"
+#include "Stems.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
-class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
 {
 public:
     MainComponent();
@@ -29,6 +30,14 @@ private:
     juce::ApplicationProperties props;
     Engine engine;
     Library library;
+    StemManager stems { engine.formats };
+    bool autoStems = true, stemModelDeclined = false, modelDialogOpen = false;
+    std::array<bool, 4> stemsLoading {};
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void ensureStemModel (std::function<void()> then);
+    void prepareStems (const juce::File&, bool urgent);
+    void loadStemsFor (int deck);
+    juce::String stemText (int deck) const;
     Ddj1000 ctl { engine };
     WaveformStack waves { engine };
     std::array<std::unique_ptr<DeckView>, 4> deckViews;

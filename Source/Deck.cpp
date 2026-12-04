@@ -451,6 +451,9 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     if (excursion) slipPos += tempoRatio * n * sr / deviceRate;
     wasExcursion = excursion;
 
+    // ---- stems
+    for (int k = 0; k < 3; ++k) stemTarget[k] = stemOn[(size_t) k].load() ? 1.0f : 0.0f;
+
     // ---- render
     const int shift = keyShift.load();
     const bool stretch = (keylock.load() || shift != 0) && ! touching && searchDir == 0 && ! rev && r > 0.05 && rb != nullptr;
@@ -473,6 +476,23 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     publish();
 }
 
+void Deck::mixStems (double p, float& l, float& r)
+{
+    for (int k = 0; k < 3; ++k) stemGain[k] += (stemTarget[k] - stemGain[k]) * 0.003f;
+    const float gV = stemGain[vocal], gI = stemGain[inst], gD = stemGain[drums];
+    if (std::abs (gV - 1.0f) + std::abs (gI - 1.0f) + std::abs (gD - 1.0f) < 1.0e-4f) return;
+    auto* st = cur->stems.load (std::memory_order_acquire);
+    if (st == nullptr) return;
+    const auto i = (juce::int64) p;
+    if (i < 0 || i + 1 >= st->frames) { l *= gI; r *= gI; return; }
+    const float f = (float) (p - (double) i);
+    constexpr float k16 = 1.0f / 32768.0f;
+    auto rd = [&] (const std::vector<int16_t>& v, int ch) { return (v[(size_t) (2 * i + ch)] + f * (v[(size_t) (2 * i + 2 + ch)] - v[(size_t) (2 * i + ch)])) * k16; };
+    const float vl = rd (st->vocals, 0), vr = rd (st->vocals, 1), dl = rd (st->drums, 0), dr = rd (st->drums, 1);
+    l = gI * l + (gV - gI) * vl + (gD - gI) * dl;
+    r = gI * r + (gV - gI) * vr + (gD - gI) * dr;
+}
+
 void Deck::renderResample (float* L, float* R, int n, double step)
 {
     const auto* dl = cur->audio.getReadPointer (0);
@@ -490,6 +510,7 @@ void Deck::renderResample (float* L, float* R, int n, double step)
         {
             L[i] = hermite (dl, len, pos);
             R[i] = hermite (dr, len, pos);
+            mixStems (pos, L[i], R[i]);
         }
         else L[i] = R[i] = 0.0f;
         pos += step;
@@ -517,6 +538,7 @@ bool Deck::readFrames (float* l, float* r, int n)
         const float f = (float) (pos - (double) idx);
         l[i] = dl[idx] + f * (dl[idx + 1] - dl[idx]);
         r[i] = dr[idx] + f * (dr[idx + 1] - dr[idx]);
+        mixStems (pos, l[i], r[i]);
         pos += 1.0;
     }
     return true;

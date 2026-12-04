@@ -11,8 +11,8 @@ namespace
     struct SettingsComponent : juce::Component, private juce::ComponentListener, private juce::Timer
     {
         SmallLabelLnf smallLnf;
-        SettingsComponent (Engine& e, juce::PropertiesFile& p, Ddj1000& c)
-            : engine (e), props (p), ctl (c), devices (e.deviceManager, 0, 0, 2, 4, false, false, true, false)
+        SettingsComponent (Engine& e, juce::PropertiesFile& p, Ddj1000& c, StemManager& sm, bool& autoSt)
+            : engine (e), props (p), ctl (c), stems (sm), autoStems (autoSt), devices (e.deviceManager, 0, 0, 2, 4, false, false, true, false)
         {
             devices.setLookAndFeel (&smallLnf);
             devices.setItemHeight (26);
@@ -36,6 +36,14 @@ namespace
             curve.onChange = [this] { engine.xfCurve.store (curve.getSelectedId() - 1); props.setValue ("xfCurve", engine.xfCurve.load()); };
             for (auto* cb : { &routing, &jog, &curve }) addAndMakeVisible (*cb);
 
+            autoStemsToggle.setButtonText ("Prepare stems automatically when a track is loaded");
+            autoStemsToggle.setToggleState (autoStems, juce::dontSendNotification);
+            autoStemsToggle.onClick = [this] { autoStems = autoStemsToggle.getToggleState(); props.setValue ("autoStems", autoStems); };
+            clearStems.setButtonText ("Clear stem cache");
+            clearStems.onClick = [this] { stems.clearCache(); cacheText = "Stem cache cleared"; repaint(); };
+            cacheText = "Stem cache: " + juce::String (stems.cacheBytes() / (1024 * 1024)) + " MB   (" + stems.cacheRoot().getFullPathName() + ")";
+            addAndMakeVisible (autoStemsToggle);
+            addAndMakeVisible (clearStems);
             done.onUp = [this] { if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState (0); };
             addAndMakeVisible (done);
             setSize (760, 100);
@@ -65,6 +73,10 @@ namespace
             curve.setBounds (curveCard.reduced (14, 0).withTop (curveCard.getY() + titleH + 4).withHeight (28));
             y = jogCard.getBottom() + cardGap;
 
+            stemsCard = { pad, y, w - 2 * pad, titleH + 64 };
+            autoStemsToggle.setBounds (stemsCard.getX() + 10, stemsCard.getY() + titleH + 2, 420, 24);
+            clearStems.setBounds (stemsCard.getRight() - 160, stemsCard.getY() + titleH + 2, 146, 24);
+            y = stemsCard.getBottom() + cardGap;
             keysCard = { pad, y, w - 2 * pad, titleH + 132 };
             y = keysCard.getBottom() + cardGap;
             done.setBounds (w - pad - 96, y + 4, 96, 32);
@@ -102,6 +114,10 @@ namespace
             card (g, routingCard, "OUTPUT ROUTING");
             card (g, jogCard, "JOG WHEEL RESOLUTION");
             card (g, curveCard, "CROSSFADER CURVE");
+            card (g, stemsCard, "STEMS");
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (10.5f));
+            g.drawText (cacheText, stemsCard.getX() + 14, stemsCard.getBottom() - 26, stemsCard.getWidth() - 28, 18, juce::Justification::centredLeft, true);
             card (g, keysCard, "KEYBOARD SHORTCUTS");
             {
                 const char* lines[] {
@@ -144,7 +160,12 @@ namespace
         juce::AudioDeviceSelectorComponent devices;
         juce::ComboBox routing, jog, curve;
         ui::Key done { "DONE", Theme::accent };
-        juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard;
+        juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard, stemsCard;
+        StemManager& stems;
+        bool& autoStems;
+        juce::ToggleButton autoStemsToggle;
+        juce::TextButton clearStems;
+        juce::String cacheText;
         bool inLayout = false;
     };
 }
@@ -167,6 +188,8 @@ MainComponent::MainComponent()
     auto saved = p->getXmlValue ("audioDevice");
     engine.start (saved.get());
 
+    stems.addChangeListener (this);
+    autoStems = p->getBoolValue ("autoStems", true);
     library.analyseFormats = &engine.formats;
     if (! library.isScanning()) library.analyseAll (engine.formats);
     addAndMakeVisible (waves);
@@ -176,6 +199,7 @@ MainComponent::MainComponent()
         deckViews[(size_t) i] = std::make_unique<DeckView> (engine, ctl, i);
         deckViews[(size_t) i]->onLoadFile = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
         deckViews[(size_t) i]->artFor = [this] (const juce::File& f, int size) { return library.artwork.get (f, size); };
+        deckViews[(size_t) i]->stemText = [this] (int d) { return stemText (d); };
         addChildComponent (*deckViews[(size_t) i]);
     }
     addChildComponent (mixer);
@@ -184,6 +208,9 @@ MainComponent::MainComponent()
     addAndMakeVisible (samplerView);
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
+    libraryView.onPrepareStems = [this] (const juce::Array<juce::File>& files) { for (auto& f : files) prepareStems (f, false); };
+    miniMixer.stemsReady = [this] (int d) { auto t = engine.decks[(size_t) d]->track(); return t != nullptr && t->stems.load() != nullptr; };
+    miniMixer.onPrepareStems = [this] (int d) { if (auto t = engine.decks[(size_t) d]->track()) { stemModelDeclined = false; prepareStems (t->file, true); } };
     libraryView.suggestRef = [this]
     {
         SuggestRef r;
@@ -245,6 +272,7 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    stems.removeChangeListener (this);
     if (detached && browserWindow != nullptr)
         props.getUserSettings()->setValue ("browserWindow", browserWindow->getWindowStateAsString());
     props.getUserSettings()->setValue ("browserDetached", detached);
@@ -258,6 +286,121 @@ MainComponent::~MainComponent()
     props.saveIfNeeded();
     engine.shutdown();
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+// ---------------------------------------------------------------- stems
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    for (int d = 0; d < 4; ++d)
+        if (auto t = engine.decks[(size_t) d]->track())
+            if (t->stems.load() == nullptr && ! stemsLoading[(size_t) d] && stems.isReady (t->file)) loadStemsFor (d);
+}
+
+void MainComponent::loadStemsFor (int d)
+{
+    auto t = engine.decks[(size_t) d]->track();
+    if (t == nullptr || t->stems.load() != nullptr || stemsLoading[(size_t) d]) return;
+    stemsLoading[(size_t) d] = true;
+    pool.addJob ([this, d, t]
+    {
+        auto st = stems.load (t->file, t->sampleRate, t->numFrames);
+        auto* raw = st.release();
+        juce::MessageManager::callAsync ([this, d, t, raw]
+        {
+            std::unique_ptr<StemAudio> owned (raw);
+            stemsLoading[(size_t) d] = false;
+            if (owned != nullptr && t->stems.load() == nullptr)
+            {
+                t->stemsOwner = std::move (owned);
+                t->stems.store (t->stemsOwner.get(), std::memory_order_release);
+            }
+        });
+    });
+}
+
+juce::String MainComponent::stemText (int d) const
+{
+    auto t = engine.decks[(size_t) d]->track();
+    if (t == nullptr) return {};
+    if (t->stems.load() != nullptr) return "STEMS";
+    const auto st = stems.status (t->file);
+    switch (st.state)
+    {
+        case StemManager::State::queued: return "STEMS QUEUED";
+        case StemManager::State::separating: return "STEMS " + juce::String ((int) (st.progress * 100)) + "%";
+        case StemManager::State::ready: return "STEMS LOADING";
+        case StemManager::State::failed: return "STEMS FAILED";
+        default: return {};
+    }
+}
+
+void MainComponent::prepareStems (const juce::File& f, bool urgent)
+{
+    ensureStemModel ([this, f, urgent] { stems.request (f, urgent); });
+}
+
+void MainComponent::ensureStemModel (std::function<void()> then)
+{
+    if (StemManager::hasModel()) { then(); return; }
+    if (stemModelDeclined || modelDialogOpen) return;
+    modelDialogOpen = true;
+    const auto m = StemManager::model;
+    auto opts = juce::MessageBoxOptions().withTitle ("Stems: download the separation model").withIconType (juce::MessageBoxIconType::QuestionIcon)
+        .withMessage ("Stems (VOCAL / INST / DRUMS) need the Demucs v4 model (" + StemSeparator::modelSizeText (m) + "), downloaded once from Hugging Face "
+                      "(huggingface.co/datasets/Retrobear/demucs.cpp) into:\n" + StemSeparator::modelsFolder().getFullPathName()
+                      + "\n\nVEGA FL49 uses the same file, so if you already have it there it won't download again."
+                      "\nThe Demucs weights are released by Meta for research / non-commercial use.")
+        .withButton ("Download").withButton ("Not now");        // AlertWindow result: first button = 1, last = 0
+    juce::AlertWindow::showAsync (opts, [this, m, then] (int r)
+    {
+        if (r != 1) { stemModelDeclined = true; modelDialogOpen = false; return; }
+        struct Downloader : juce::ThreadWithProgressWindow
+        {
+            Downloader (StemSeparator::Model mm, std::function<void (bool, juce::String)> done)
+                : ThreadWithProgressWindow ("Downloading the stem model...", true, true), model (mm), onDone (std::move (done)) {}
+            void run() override
+            {
+                StemSeparator::modelsFolder().createDirectory();
+                auto tmp = StemSeparator::modelFile (model).withFileExtension ("part");
+                tmp.deleteFile();
+                auto in = StemSeparator::modelUrl (model).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                                .withConnectionTimeoutMs (20000).withNumRedirectsToFollow (8));
+                if (in == nullptr) { error = "Couldn't connect to Hugging Face. Check your internet connection."; return; }
+                std::unique_ptr<juce::FileOutputStream> out (tmp.createOutputStream());
+                if (out == nullptr) { error = "Couldn't write to " + tmp.getFullPathName(); return; }
+                const auto total = in->getTotalLength();
+                juce::HeapBlock<char> buf (1 << 16);
+                juce::int64 done = 0;
+                while (! in->isExhausted() && ! threadShouldExit())
+                {
+                    const int n = in->read (buf.getData(), 1 << 16);
+                    if (n <= 0) break;
+                    out->write (buf.getData(), (size_t) n); done += n;
+                    if (total > 0) setProgress ((double) done / (double) total);
+                    setStatusMessage (juce::String (done / (1024 * 1024)) + " MB" + (total > 0 ? " of " + juce::String (total / (1024 * 1024)) + " MB" : juce::String()));
+                }
+                out.reset();
+                if (threadShouldExit()) { tmp.deleteFile(); error = "cancelled"; return; }
+                if (done < 10 * 1024 * 1024 || (total > 0 && done != total)) { tmp.deleteFile(); error = "The download didn't complete. Please try again."; return; }
+                tmp.moveFileTo (StemSeparator::modelFile (model));
+            }
+            void threadComplete (bool cancelled) override
+            {
+                auto cb = onDone; const bool ok = ! cancelled && error.isEmpty(); const auto err = error;
+                juce::MessageManager::callAsync ([this] { delete this; });
+                if (cb) cb (ok, err);
+            }
+            StemSeparator::Model model; juce::String error;
+            std::function<void (bool, juce::String)> onDone;
+        };
+        auto* dl = new Downloader (m, [this, then] (bool ok, juce::String err)
+        {
+            modelDialogOpen = false;
+            if (ok) then();
+            else if (err.isNotEmpty() && err != "cancelled") juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Stem model", err);
+        });
+        dl->launchThread();
+    });
 }
 
 void MainComponent::setDetached (bool d)
@@ -368,6 +511,8 @@ void MainComponent::loadToDeck (int d, const juce::File& f, bool fromController)
             library.updateTrackInfo (info);
             library.addToHistory (info);
             library.save();
+            if (stems.isReady (f)) loadStemsFor (d);
+            else if (autoStems && ! stemModelDeclined) prepareStems (f, true);
         });
     });
 }
@@ -383,7 +528,7 @@ void MainComponent::toggleRecording()
 void MainComponent::openSettings()
 {
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new SettingsComponent (engine, *props.getUserSettings(), ctl));
+    o.content.setOwned (new SettingsComponent (engine, *props.getUserSettings(), ctl, stems, autoStems));
     o.dialogTitle = "Vega Productions DJ - Settings";
     o.dialogBackgroundColour = Theme::panel;
     o.escapeKeyTriggersCloseButton = true;
@@ -461,7 +606,7 @@ void MainComponent::resized()
     int deckH = 0;
     if (! big)
     {
-        const int want = deckCount == 4 ? 2 * 170 : 272;
+        const int want = deckCount == 4 ? 2 * 182 : 304;
         deckH = libHere ? juce::jmax (deckCount == 4 ? 250 : 200, juce::jmin (want, r.getHeight() - 240))
                         : r.getHeight() - 46;
     }

@@ -52,7 +52,8 @@ target_sources(VegaDJ PRIVATE
     Source/DeckView.cpp
     Source/MixerView.cpp
     Source/LibraryView.cpp
-    Source/MainComponent.cpp)
+    Source/MainComponent.cpp
+    Source/Stems.cpp)
 
 target_compile_definitions(VegaDJ PRIVATE
     JUCE_USE_CURL=0
@@ -80,12 +81,67 @@ target_link_libraries(VegaDJ PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 
+# ---- AI stems: demucs.cpp (MIT, Demucs v4 in C++) + Eigen (MPL-2.0). Same engine as VEGA FL49.
+# The model weights are not bundled; the app downloads them once (shared with FL49).
+if (DEFINED DEMUCS_DIR)
+    set(demucs_SOURCE_DIR ${DEMUCS_DIR})
+else()
+    FetchContent_Declare(demucs GIT_REPOSITORY https://github.com/sevagh/demucs.cpp GIT_TAG 4edae497a114de1ccb17ac9b4a2b8fc0144714d7
+                         GIT_SUBMODULES "" SOURCE_SUBDIR do-not-add)
+    FetchContent_MakeAvailable(demucs)
+endif()
+if (DEFINED EIGEN_DIR)
+    set(VEGA_EIGEN_INCLUDE ${EIGEN_DIR})
+else()
+    FetchContent_Declare(eigen URL https://gitlab.com/libeigen/eigen/-/archive/dd8c71e62852b2fe429edb6682ac91fd1c578a26/eigen-dd8c71e62852b2fe429edb6682ac91fd1c578a26.tar.gz SOURCE_SUBDIR do-not-add)
+    FetchContent_MakeAvailable(eigen)
+    set(VEGA_EIGEN_INCLUDE ${eigen_SOURCE_DIR})
+endif()
+file(GLOB DEMUCS_SOURCES ${demucs_SOURCE_DIR}/src/*.cpp)
+
+# Separation runs in a helper program so a crash / out-of-memory can't stop the music.
+# Windows: an AVX2 build (fast) and a generic one; every Eigen file in a helper shares the same flags.
+function(vega_stem_variant suffix arch)
+    set(lib vega_demucs${suffix})
+    add_library(${lib} STATIC ${DEMUCS_SOURCES})
+    target_include_directories(${lib} PUBLIC ${demucs_SOURCE_DIR}/src ${VEGA_EIGEN_INCLUDE})
+    target_compile_features(${lib} PUBLIC cxx_std_17)
+    target_compile_definitions(${lib} PUBLIC NDEBUG EIGEN_NO_DEBUG _USE_MATH_DEFINES)
+    set_target_properties(${lib} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if (MSVC)
+        target_compile_options(${lib} PUBLIC /O2 /bigobj /EHsc /W0 ${arch})
+    else()
+        target_compile_options(${lib} PUBLIC -O3 -w ${arch})
+    endif()
+endfunction()
+vega_stem_variant("" "")
+if (MSVC)
+    vega_stem_variant("_avx2" "/arch:AVX2")
+endif()
+
+function(vega_stem_helper target lib)
+    juce_add_console_app(${target} PRODUCT_NAME "${target}")
+    target_sources(${target} PRIVATE Source/StemHelper.cpp Source/StemSeparator.cpp)
+    target_compile_definitions(${target} PRIVATE JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_link_libraries(${target} PRIVATE ${lib} juce::juce_audio_formats juce::juce_core)
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(${target} PRIVATE "-latomic")
+    endif()
+    add_dependencies(VegaDJ ${target})
+    add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:VegaDJ>"
+                       COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${target}>" "$<TARGET_FILE_DIR:VegaDJ>")
+endfunction()
+vega_stem_helper(VegaStemHelper vega_demucs)
+if (MSVC)
+    vega_stem_helper(VegaStemHelperAVX2 vega_demucs_avx2)
+endif()
+
 # Headless engine self-test (Linux CI): -DVEGA_TESTS=ON
 option(VEGA_TESTS "Build the engine self-test" OFF)
 if (VEGA_TESTS)
     juce_add_console_app(VegaDJTest PRODUCT_NAME "VegaDJTest")
-    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp)
-    target_compile_definitions(VegaDJTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1)
-    target_link_libraries(VegaDJTest PRIVATE rubberband_single juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
+    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Stems.cpp Source/StemSeparator.cpp)
+    target_compile_definitions(VegaDJTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
+    target_link_libraries(VegaDJTest PRIVATE rubberband_single vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
                           juce::juce_dsp juce::juce_recommended_config_flags)
 endif()

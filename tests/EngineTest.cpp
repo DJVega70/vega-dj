@@ -1,6 +1,7 @@
 // Headless self-test for the Vega DJ engine: analysis (BPM / grid / key), deck playback (vinyl + key lock),
 // tempo, loops, sync, and every effect. Exit code 0 = pass.
 #include "../Source/Deck.h"
+#include "../Source/Stems.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -263,6 +264,96 @@ int main (int argc, char** argv)
         const double mp = std::fmod (m.beatPos.load(), 32.0), fp = std::fmod (f.beatPos.load(), 32.0);
         std::cout << "        master phrase beat " << mp << "  follower " << fp << std::endl;
         check (std::abs (mp - fp) < 0.25, "PHRASE SYNC lands on the master's phrase position");
+    }
+
+    std::cout << "Stems" << std::endl;
+    {
+        const double sr = 44100.0;
+        const juce::int64 n = (juce::int64) (sr * 4);
+        auto ts = std::make_shared<Track>();
+        ts->sampleRate = sr; ts->numFrames = n; ts->bpm = 120; ts->firstBeat = 0;
+        ts->audio.setSize (2, (int) n);
+        auto st = std::make_unique<StemAudio>();
+        st->frames = n; st->vocals.resize ((size_t) n * 2); st->drums.resize ((size_t) n * 2);
+        auto V = [sr] (juce::int64 i) { return 0.25f * (float) std::sin (2 * juce::MathConstants<double>::pi * 440.0 * i / sr); };
+        auto D = [sr] (juce::int64 i) { return 0.25f * (float) std::sin (2 * juce::MathConstants<double>::pi * 60.0 * i / sr); };
+        auto I = [sr] (juce::int64 i) { return 0.25f * (float) std::sin (2 * juce::MathConstants<double>::pi * 1000.0 * i / sr); };
+        for (juce::int64 i = 0; i < n; ++i)
+        {
+            const auto v = (int16_t) std::lround (V (i) * 32767.0f), d = (int16_t) std::lround (D (i) * 32767.0f);
+            st->vocals[(size_t) (2 * i)] = st->vocals[(size_t) (2 * i + 1)] = v;
+            st->drums[(size_t) (2 * i)] = st->drums[(size_t) (2 * i + 1)] = d;
+            const float x = v / 32768.0f + d / 32768.0f + I (i);
+            ts->audio.setSample (0, (int) i, x); ts->audio.setSample (1, (int) i, x);
+        }
+        ts->stemsOwner = std::move (st);
+        ts->stems.store (ts->stemsOwner.get());
+        Deck sd (3);
+        sd.prepare (sr, 512);
+        sd.keylock.store (false);
+        sd.load (ts);
+        std::vector<float> L (512), R (512);
+        SyncRef none;
+        sd.render (L.data(), R.data(), 512, none);
+        sd.post (Deck::Cmd::play);
+        auto measure = [&] (std::function<float (juce::int64)> expect)
+        {
+            for (int b = 0; b < 20; ++b) sd.render (L.data(), R.data(), 512, none);     // let the gains settle
+            const auto start = (juce::int64) std::llround (sd.posSec.load() * sr);
+            sd.render (L.data(), R.data(), 512, none);
+            double err = 0;
+            for (int i = 0; i < 512; ++i) err = juce::jmax (err, (double) std::abs (L[(size_t) i] - expect (start + i)));
+            return err;
+        };
+        double e = measure ([&] (juce::int64 i) { return V (i) + D (i) + I (i); });
+        check (e < 0.002, "all stems on = original track (" + juce::String (e, 5) + ")");
+        sd.stemOn[Deck::vocal].store (false);
+        e = measure ([&] (juce::int64 i) { return D (i) + I (i); });
+        check (e < 0.002, "VOCAL off removes the vocal (" + juce::String (e, 5) + ")");
+        sd.stemOn[Deck::vocal].store (true); sd.stemOn[Deck::inst].store (false); sd.stemOn[Deck::drums].store (false);
+        e = measure ([&] (juce::int64 i) { return V (i); });
+        check (e < 0.002, "vocal solo (" + juce::String (e, 5) + ")");
+        sd.stemOn[Deck::vocal].store (false); sd.stemOn[Deck::inst].store (true);
+        sd.keylock.store (true);
+        sd.render (L.data(), R.data(), 512, none);
+        for (int b = 0; b < 40; ++b) sd.render (L.data(), R.data(), 512, none);
+        float pk = 0; for (auto x : L) pk = juce::jmax (pk, std::abs (x));
+        check (pk > 0.1f && pk < 0.4f, "instrumental only through key lock");
+    }
+
+    std::cout << "Stem cache" << std::endl;
+    {
+        // write a fake cached result (Ogg, 44.1 kHz) and load it back for a 48 kHz track
+        StemManager sm (fm);
+        auto src = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj_stem_src.wav");
+        src.replaceWithText ("x");
+        auto dir = sm.folderFor (src);
+        dir.createDirectory();
+        juce::OggVorbisAudioFormat ogg;
+        for (auto name : { "vocals.ogg", "drums.ogg" })
+        {
+            juce::AudioBuffer<float> b (2, 44100 * 2);
+            for (int i = 0; i < b.getNumSamples(); ++i) { const float x = 0.3f * (float) std::sin (i * 0.05); b.setSample (0, i, x); b.setSample (1, i, x); }
+            auto f = dir.getChildFile (name);
+            f.deleteFile();
+            std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+            std::unique_ptr<juce::AudioFormatWriter> w (ogg.createWriterFor (os.get(), 44100.0, 2, 16, {}, 8));
+            check (w != nullptr, juce::String ("ogg writer for ") + name);
+            if (w == nullptr) break;
+            os.release();
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        dir.getChildFile ("ok").replaceWithText ("x");
+        check (sm.isReady (src), "cached stems detected");
+        auto st = sm.load (src, 48000.0, 96000);
+        check (st != nullptr && st->frames == 96000 && st->vocals.size() == 192000, "cached stems load + resample to the track rate");
+        if (st != nullptr)
+        {
+            int peak = 0; for (auto v : st->drums) peak = juce::jmax (peak, std::abs ((int) v));
+            check (peak > 8000 && peak < 12000, "stem level preserved (" + juce::String (peak) + ")");
+        }
+        dir.deleteRecursively();
+        src.deleteFile();
     }
 
     std::cout << "Effects" << std::endl;

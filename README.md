@@ -22,6 +22,12 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Beat jump, SLIP, SLIP REVERSE (cancels after 8 beats), reverse latch, and VINYL mode for scratching, bending and search.
 - Beat grid editing: cue to the first downbeat and press SET 1.1 (on screen) or SHIFT+QUANTIZE (on the DDJ-1000), and the grid moves so that spot becomes bar 1, beat 1. On the jog, SHIFT+top changes the interval and SHIFT+outer ring slides the grid. Grid edits are saved with the track.
 
+**Stems**
+- VOCAL / INST / DRUMS buttons on every mixer channel: click to mute or unmute, Shift+click to solo. They work with key lock, sync and every effect.
+- Stems come from Demucs v4 (the same engine as VEGA FL49), run in a separate low-priority helper so it can't interrupt the audio. Each track is prepared once in the background (a few minutes on a laptop CPU) and cached; the deck shows STEMS 34% while it works and STEMS when ready.
+- Tracks are prepared automatically when loaded (turn off in Settings), or right-click tracks > Prepare stems to do a whole crate before a gig.
+- The model (84 MB) downloads once, the first time; it's shared with VEGA FL49.
+
 **Phrases**
 - Every track is split into 8-bar phrases on its beat grid and labelled INTRO / UP / DOWN / CHORUS / OUTRO. They show as a coloured bar under the overview and a band along each waveform, and the counter says how many bars until the next one ("6 BARS TO DOWN").
 - PHRASE SYNC (top bar): when you start a synced deck, it jumps to the same place in its 8-bar phrase as the master, so phrases change together.

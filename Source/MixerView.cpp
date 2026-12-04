@@ -227,6 +227,24 @@ MiniMixer::MiniMixer (Engine& e) : engine (e)
         s.cue->isOn = [&c] { return c.cue.load(); };
         s.cue->onDown = [&c] { c.cue.store (! c.cue.load()); };
         addChildComponent (*s.cue);
+        static const char* stemNames[] { "VOCAL", "INST", "DRUMS" };
+        static const juce::Colour stemCols[] { juce::Colour (0xffff5c9d), juce::Colour (0xff22d3ee), juce::Colour (0xffffc93c) };
+        for (int k = 0; k < 3; ++k)
+        {
+            auto key = std::make_unique<ui::Key> (stemNames[k], stemCols[k]);
+            key->fontH = 8.0f;
+            auto& deck = *engine.decks[(size_t) i];
+            key->isOn = [this, &deck, i, k] { return (stemsReady && stemsReady (i)) && deck.stemOn[(size_t) k].load(); };
+            key->onDown = [this, &deck, i, k]
+            {
+                if (! (stemsReady && stemsReady (i))) { if (onPrepareStems) onPrepareStems (i); return; }
+                if (juce::ModifierKeys::currentModifiers.isShiftDown())          // SHIFT: solo
+                    for (int j = 0; j < 3; ++j) deck.stemOn[(size_t) j].store (j == k);
+                else deck.stemOn[(size_t) k].store (! deck.stemOn[(size_t) k].load());
+            };
+            addChildComponent (*key);
+            s.stem[(size_t) k] = std::move (key);
+        }
         s.fader = std::make_unique<ui::Fader> (true, Theme::text);
         s.fader->defaultValue = 1.0f;
         s.fader->get = [&c] { return c.fader.load(); };
@@ -244,7 +262,8 @@ MiniMixer::MiniMixer (Engine& e) : engine (e)
 void MiniMixer::resized()
 {
     for (auto& s : strips)
-        for (juce::Component* c : std::initializer_list<juce::Component*> { s.trim.get(), s.hi.get(), s.mid.get(), s.low.get(), s.color.get(), s.cue.get(), s.fader.get() })
+        for (juce::Component* c : std::initializer_list<juce::Component*> { s.trim.get(), s.hi.get(), s.mid.get(), s.low.get(), s.color.get(), s.cue.get(), s.fader.get(),
+                                                                             s.stem[0].get(), s.stem[1].get(), s.stem[2].get() })
             c->setVisible (false);
     auto r = getLocalBounds().reduced (4, 4);
     auto bottom = r.removeFromBottom (30);
@@ -260,7 +279,7 @@ void MiniMixer::resized()
         auto& s = strips[(size_t) visible[k]];
         auto col = r.withX (r.getX() + (int) k * sw).withWidth (sw).reduced (2, 0);
         s.header = col.removeFromTop (14);
-        const int kh = juce::jlimit (18, 34, (col.getHeight() - 90) / 5);
+        const int kh = juce::jlimit (18, 34, (col.getHeight() - 140) / 5);
         int i = 0;
         for (auto* knob : { s.trim.get(), s.hi.get(), s.mid.get(), s.low.get(), s.color.get() })
         {
@@ -270,6 +289,13 @@ void MiniMixer::resized()
             knob->setVisible (true);
         }
         col.removeFromTop (3);
+        for (auto& k : s.stem)
+        {
+            k->setBounds (col.removeFromTop (15).reduced (3, 0));
+            k->setVisible (true);
+            col.removeFromTop (2);
+        }
+        col.removeFromTop (2);
         s.cue->setBounds (col.removeFromTop (18).reduced (4, 0));
         s.cue->setVisible (true);
         col.removeFromTop (3);

@@ -15,9 +15,19 @@ jobs:
       - name: Build test
         run: |
           cmake -B build -DVEGA_TESTS=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target VegaDJTest -j4
+          cmake --build build --target VegaDJTest VegaStemHelper -j4
       - name: Run engine self-test
         run: build/VegaDJTest_artefacts/Release/VegaDJTest
+      - name: Download the Demucs model (for the real stem test)
+        continue-on-error: true
+        run: |
+          curl -fL --retry 3 -o htdemucs-4s.bin "https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-4s-f16.bin"
+          ls -la htdemucs-4s.bin && echo "VEGA_DEMUCS_MODEL=$PWD/htdemucs-4s.bin" >> $GITHUB_ENV
+      - name: Stem helper self-test (real model)
+        if: env.VEGA_DEMUCS_MODEL != ''
+        run: |
+          code=0; build/VegaStemHelper_artefacts/Release/VegaStemHelper --selftest "$VEGA_DEMUCS_MODEL" 2 > helper.log || code=$?
+          grep -v '^PROGRESS' helper.log | tail -3; echo "exit code $code"; grep -q '^DONE' helper.log
 
   windows:
     name: Windows app
@@ -39,11 +49,23 @@ jobs:
           cmake -B build -G "Visual Studio 17 2022" -A x64 $EXTRA
       - name: Build
         run: cmake --build build --config Release --target VegaDJ --parallel
+      - name: Stem helper self-test on Windows (real model, both builds)
+        shell: bash
+        continue-on-error: true
+        run: |
+          curl -fL --retry 3 -o htdemucs-4s.bin "https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-4s-f16.bin" || exit 0
+          for h in VegaStemHelper VegaStemHelperAVX2; do
+            code=0; "build/VegaDJ_artefacts/Release/$h.exe" --selftest htdemucs-4s.bin 2 > "$h.log" || code=$?
+            echo "$h exit $code"; grep -v '^PROGRESS' "$h.log" | tail -2
+          done
+          grep -q '^DONE' VegaStemHelper.log
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "build/VegaDJ_artefacts/Release/Vega Productions DJ.exe" dist/
+          Copy-Item "build/VegaDJ_artefacts/Release/VegaStemHelper.exe" dist/
+          Copy-Item "build/VegaDJ_artefacts/Release/VegaStemHelperAVX2.exe" dist/
           Copy-Item README.md, LICENSE, THIRD_PARTY.md dist/
           Compress-Archive -Path dist/* -DestinationPath VegaProductions-DJ-Windows.zip
       - name: Build the installer (Inno Setup)

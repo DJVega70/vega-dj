@@ -44,6 +44,7 @@ public:
     std::function<void (int deck, const juce::File&)> onLoad;
     std::function<int()> pickDeck;           // first free deck for double-click
     std::function<SuggestRef()> suggestRef;  // what is playing now (for SUGGESTED)
+    std::function<void (const juce::Array<juce::File>&)> onPrepareStems;
     void rebuild();
     void showSuggestions() { selectSource ({ SourceType::suggested, 0 }); }
 
