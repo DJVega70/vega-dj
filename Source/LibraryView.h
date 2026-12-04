@@ -10,6 +10,7 @@ public:
     explicit SamplerView (Engine&);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray&, int x, int y) override;
     bool isInterestedInDragSource (const SourceDetails&) override { return true; }
@@ -19,6 +20,7 @@ private:
     juce::Rectangle<int> slotBounds (int) const;
     Engine& engine;
     std::unique_ptr<juce::FileChooser> chooser;
+    int pressed = -1;
 };
 
 class LibraryView : public juce::Component, private juce::TableListBoxModel, private juce::ChangeListener
@@ -68,7 +70,6 @@ private:
     juce::ListBox sources { "sources", &sourcesModel };
     juce::TextEditor search;
     juce::TextButton analyseButton { "ANALYSE ALL" };
-    SamplerView samplerView;
     std::vector<TrackInfo> rows;
     int source = 0;       // 0 all, 1 history, 2.. folders
     int sortCol = 0; bool sortFwd = true;

@@ -86,12 +86,17 @@ struct Key : juce::Component
     juce::String text;
     juce::Colour lit = Theme::accent;
     float fontH = 11.0f;
+    bool isPad = false;                 // rubber performance pad look
+    std::function<bool()> isBright;     // pads: held / playing
 
     Key (juce::String t, juce::Colour c) : text (std::move (t)), lit (c) {}
 
     void paint (juce::Graphics& g) override
     {
-        paint::key (g, getLocalBounds().toFloat(), isOn ? isOn() : false, isMouseOver(), down, lit, text, fontH);
+        if (isPad)
+            paint::pad (g, getLocalBounds().toFloat(), (isOn && isOn()) ? lit : juce::Colour(), isBright ? isBright() : false, down, text, fontH);
+        else
+            paint::key (g, getLocalBounds().toFloat(), isOn ? isOn() : false, isMouseOver(), down, lit, text, fontH);
     }
     void mouseDown (const juce::MouseEvent& e) override
     {

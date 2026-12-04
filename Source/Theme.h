@@ -147,30 +147,122 @@ namespace paint
         g.fillRect (cap.getCentreX() - 1.0f, cap.getY() + 3, 2.0f, cap.getHeight() - 6);
     }
 
-    /** FL49 key: dark rounded key, lit face in `lit` when on. */
+    inline void softShadow (juce::Graphics& g, juce::Rectangle<float> r, float corner, float depth)
+    {
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.16f));
+            g.fillRoundedRectangle (r.translated (0, depth * 0.6f).expanded (i * 0.8f), corner + i);
+        }
+    }
+
+    /** Hardware key: moulded plastic cap with a bevel, specular top edge and a backlit LED face when on. */
     inline void key (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool over, bool down, juce::Colour lit, const juce::String& label = {}, float fontH = 11.0f)
     {
-        auto face = r.reduced (1.0f);
-        if (down) face = face.translated (0, 1);
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillRoundedRectangle (r.translated (0, 1.5f), 4.0f);
+        const float corner = juce::jmin (5.0f, r.getHeight() * 0.22f);
+        auto body = r.reduced (1.5f);
+        if (down) body = body.translated (0, 1.0f);
+        softShadow (g, body, corner, down ? 1.0f : 2.5f);
+
+        // bezel / skirt
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3b3b40), body.getX(), body.getY(), juce::Colour (0xff111113), body.getX(), body.getBottom(), false));
+        g.fillRoundedRectangle (body, corner);
+
+        // cap face
+        auto face = body.reduced (1.5f).withTrimmedBottom (down ? 0.5f : 1.5f);
         if (on)
         {
-            g.setColour (lit.withAlpha (0.28f));
-            g.fillRoundedRectangle (face.expanded (1.5f), 5.0f);
-            g.setGradientFill (juce::ColourGradient (lit.brighter (0.15f), face.getX(), face.getY(), lit.darker (0.35f), face.getX(), face.getBottom(), false));
+            // LED glow bleeding around the cap
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (lit.withAlpha (0.10f * (4 - i)));
+                g.fillRoundedRectangle (body.expanded (i * 1.4f), corner + i);
+            }
+            juce::ColourGradient grad (lit.brighter (0.35f), face.getCentreX(), face.getY(), lit.darker (0.45f), face.getCentreX(), face.getBottom(), false);
+            grad.addColour (0.45, lit);
+            g.setGradientFill (grad);
         }
         else
-            g.setGradientFill (juce::ColourGradient (juce::Colour (over ? 0xff2e2e35 : 0xff26262c), face.getX(), face.getY(),
-                                                     juce::Colour (0xff17171b), face.getX(), face.getBottom(), false));
-        g.fillRoundedRectangle (face, 4.0f);
-        g.setColour (on ? lit.brighter (0.4f).withAlpha (0.7f) : juce::Colour (0xff3a3a42));
-        g.drawRoundedRectangle (face.reduced (0.5f), 4.0f, 1.0f);
+        {
+            const auto top = juce::Colour (over ? 0xff38383e : 0xff313136), bottom = juce::Colour (0xff1c1c20);
+            g.setGradientFill (juce::ColourGradient (top, face.getX(), face.getY(), bottom, face.getX(), face.getBottom(), false));
+        }
+        g.fillRoundedRectangle (face, corner - 1.0f);
+
+        // specular highlight on the upper half + crisp top edge
+        auto spec = face.reduced (2.0f, 1.0f).withHeight (face.getHeight() * 0.42f);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (on ? 0.30f : 0.09f), spec.getX(), spec.getY(),
+                                                 juce::Colours::transparentWhite, spec.getX(), spec.getBottom(), false));
+        g.fillRoundedRectangle (spec, corner - 1.5f);
+        g.setColour (juce::Colours::white.withAlpha (on ? 0.45f : 0.14f));
+        g.drawHorizontalLine ((int) face.getY() + 1, face.getX() + corner, face.getRight() - corner);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.drawRoundedRectangle (body.reduced (0.5f), corner, 1.0f);
+
         if (label.isNotEmpty())
         {
             g.setFont (Theme::ui (fontH, true));
-            g.setColour (on ? (lit.getPerceivedBrightness() > 0.65f ? juce::Colours::black : juce::Colours::white) : Theme::textDim);
-            g.drawFittedText (label, face.toNearestInt().reduced (2, 0), juce::Justification::centred, 2, 0.8f);
+            auto tr = face.toNearestInt().reduced (3, 0);
+            if (on)
+            {
+                const bool dark = lit.getPerceivedBrightness() > 0.62f;
+                g.setColour (dark ? juce::Colours::black.withAlpha (0.85f) : juce::Colours::white);
+                g.drawFittedText (label, tr, juce::Justification::centred, 2, 0.8f);
+            }
+            else
+            {
+                g.setColour (juce::Colours::black.withAlpha (0.7f));     // engraved look
+                g.drawFittedText (label, tr.translated (0, 1), juce::Justification::centred, 2, 0.8f);
+                g.setColour (juce::Colour (0xffb8b8c0));
+                g.drawFittedText (label, tr, juce::Justification::centred, 2, 0.8f);
+            }
+        }
+    }
+
+    /** Rubber performance pad, RGB backlit. colour transparent = unassigned. bright = held / playing. */
+    inline void pad (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool bright, bool down, const juce::String& label, float fontH = 10.0f)
+    {
+        const float corner = juce::jmin (6.0f, r.getHeight() * 0.14f);
+        auto body = r.reduced (2.0f);
+        if (down) body = body.translated (0, 1.0f).reduced (0.5f);
+        softShadow (g, body, corner, down ? 1.0f : 3.0f);
+        const bool assigned = ! c.isTransparent() && c.getAlpha() > 0;
+        const auto col = c.withAlpha (1.0f);
+
+        if (assigned && (bright || down))
+            for (int i = 4; i >= 1; --i)
+            {
+                g.setColour (col.withAlpha (0.09f * (5 - i)));
+                g.fillRoundedRectangle (body.expanded (i * 1.6f), corner + i);
+            }
+
+        // rubber
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2a2e), body.getX(), body.getY(), juce::Colour (0xff141416), body.getX(), body.getBottom(), false));
+        g.fillRoundedRectangle (body, corner);
+
+        if (assigned)
+        {
+            // light shining through the translucent rubber, strongest at the edges
+            const float amt = (bright || down) ? 1.0f : 0.55f;
+            juce::ColourGradient glow (col.withAlpha (0.25f * amt), body.getCentreX(), body.getCentreY(),
+                                       col.withAlpha (0.95f * amt), body.getX(), body.getY(), true);
+            g.setGradientFill (glow);
+            g.fillRoundedRectangle (body.reduced (1.0f), corner - 1.0f);
+            g.setColour (col.brighter (0.4f).withAlpha (0.9f * amt));
+            g.drawRoundedRectangle (body.reduced (1.5f), corner - 1.0f, 1.6f);
+        }
+        // matte top sheen
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.10f), body.getX(), body.getY(),
+                                                 juce::Colours::transparentWhite, body.getX(), body.getY() + body.getHeight() * 0.5f, false));
+        g.fillRoundedRectangle (body.reduced (2.0f), corner - 2.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.drawRoundedRectangle (body.reduced (0.5f), corner, 1.0f);
+
+        if (label.isNotEmpty())
+        {
+            g.setFont (Theme::ui (fontH, true));
+            g.setColour (assigned ? juce::Colours::white.withAlpha (0.95f) : juce::Colour (0xff8a8a92));
+            g.drawFittedText (label, body.toNearestInt().reduced (3), juce::Justification::centred, 2, 0.75f);
         }
     }
 

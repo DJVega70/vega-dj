@@ -287,6 +287,7 @@ DeckView::DeckView (Engine& e, Ddj1000& c, int i)
     {
         auto* pad = pads.add (new ui::Key ({}, col));
         pad->fontH = 10.0f;
+        pad->isPad = true;
         pad->onDown = [this, p] { Ddj1000::padAction (engine, index, ctl.padMode[(size_t) index].load(), p, ctl.padPage[(size_t) index].load(),
                                                       juce::ModifierKeys::currentModifiers.isShiftDown(), true); };
         pad->onUp = [this, p] { Ddj1000::padAction (engine, index, ctl.padMode[(size_t) index].load(), p, ctl.padPage[(size_t) index].load(), false, false); };
@@ -309,6 +310,7 @@ void DeckView::refresh()
         const auto c = Ddj1000::padColour (engine, index, mode, p, page);
         pad->lit = c.isTransparent() ? col : c.withAlpha (1.0f);
         pad->isOn = [c] { return ! c.isTransparent(); };
+        pad->isBright = [c] { return c.getAlpha() > 0.9f; };
         pad->text = Ddj1000::padLabel (mode, p, page);
     }
     static const char* ranges[] { "6%", "10%", "16%", "WIDE" };

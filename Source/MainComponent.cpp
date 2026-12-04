@@ -80,6 +80,7 @@ MainComponent::MainComponent()
     }
     addAndMakeVisible (mixer);
     addAndMakeVisible (libraryView);
+    addAndMakeVisible (samplerView);
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
 
@@ -243,6 +244,7 @@ void MainComponent::timerCallback()
         if (! deckViews[(size_t) l]->isVisible() || ! deckViews[(size_t) r]->isVisible()) resized();
     }
     if (showMixer) mixer.refresh();
+    samplerView.repaint();
     bool anyPlaying = false;
     for (auto& d : engine.decks) anyPlaying |= d->playing.load();
     library.pauseAnalysis.store (anyPlaying);
@@ -272,7 +274,7 @@ void MainComponent::resized()
     if (! bigLibrary)
     {
         const int want = showMixer ? 450 : (deckCount == 4 ? 2 * 176 : 286);
-        deckH = juce::jmax (deckCount == 4 ? 260 : 220, juce::jmin (want, r.getHeight() - 200));
+        deckH = juce::jmax (deckCount == 4 ? 260 : 220, juce::jmin (want, r.getHeight() - 270));
     }
     auto row = r.removeFromTop (deckH).reduced (6, 0);
     for (auto& d : deckViews) d->setVisible (false);
@@ -297,6 +299,12 @@ void MainComponent::resized()
         }
     }
     r.removeFromTop (6);
+    samplerView.setVisible (! bigLibrary);
+    if (! bigLibrary)
+    {
+        samplerView.setBounds (r.removeFromTop (58).reduced (6, 0));
+        r.removeFromTop (6);
+    }
     libraryView.setBounds (r.reduced (6, 0).withTrimmedBottom (6));
 }
 

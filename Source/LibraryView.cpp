@@ -16,9 +16,14 @@ SamplerView::SamplerView (Engine& e) : engine (e) {}
 
 juce::Rectangle<int> SamplerView::slotBounds (int i) const
 {
-    auto r = getLocalBounds().withTrimmedTop (16);
-    const int w = r.getWidth() / 4, h = r.getHeight() / 4;
-    return { r.getX() + (i % 4) * w, r.getY() + (i / 4) * h, w, h };
+    // two banks of 8 (PAGE 1 = slots 1-8 under the left decks, PAGE 2 = 9-16 under the right decks)
+    auto r = getLocalBounds().reduced (6, 4);
+    r.removeFromLeft (70);
+    const int gap = 24;
+    const int bankW = (r.getWidth() - gap) / 2;
+    const int w = bankW / 8;
+    const int bank = i / 8, k = i % 8;
+    return { r.getX() + bank * (bankW + gap) + k * w, r.getY(), w, r.getHeight() };
 }
 
 int SamplerView::slotAt (juce::Point<int> p) const
@@ -29,13 +34,24 @@ int SamplerView::slotAt (juce::Point<int> p) const
 
 void SamplerView::paint (juce::Graphics& g)
 {
-    paint::label (g, getLocalBounds().removeFromTop (14), "SAMPLER  (pads S1-S16)", Theme::purple, 9.0f, juce::Justification::centredLeft);
+    g.setColour (Theme::panel);
+    g.fillRect (getLocalBounds());
+    g.setColour (Theme::line);
+    g.drawRect (getLocalBounds());
+    auto lab = getLocalBounds().reduced (8, 4).removeFromLeft (64);
+    g.setColour (Theme::purple);
+    g.setFont (Theme::ui (11.0f, true));
+    g.drawText ("SAMPLER", lab.removeFromTop (lab.getHeight() / 2), juce::Justification::bottomLeft);
+    g.setColour (Theme::textDim);
+    g.setFont (Theme::ui (9.0f));
+    g.drawText ("VOL " + juce::String ((int) (engine.samplerVol.load() * 100)) + "%", lab, juce::Justification::topLeft);
     for (int i = 0; i < 16; ++i)
     {
         auto& s = engine.sampler[(size_t) i];
         const bool loaded = s.ui != nullptr;
-        paint::key (g, slotBounds (i).reduced (2).toFloat(), loaded, false, false, s.playing.load() ? Theme::yellow : Theme::purple,
-                    loaded ? s.ui->name : juce::String (i + 1), 8.5f);
+        const bool playing = s.playing.load();
+        paint::pad (g, slotBounds (i).toFloat(), loaded ? (playing ? Theme::yellow : Theme::purple) : juce::Colour(), playing, pressed == i,
+                    loaded ? juce::String (i + 1) + "  " + s.ui->name : juce::String (i + 1), 9.5f);
     }
 }
 
@@ -55,7 +71,11 @@ void SamplerView::mouseDown (const juce::MouseEvent& e)
     }
     if (e.mods.isShiftDown()) engine.sampler[(size_t) i].stop.store (1);
     else engine.sampler[(size_t) i].trigger.store (1);
+    pressed = i;
+    repaint();
 }
+
+void SamplerView::mouseUp (const juce::MouseEvent&) { pressed = -1; repaint(); }
 
 void SamplerView::filesDropped (const juce::StringArray& files, int x, int y)
 {
@@ -73,7 +93,7 @@ void SamplerView::itemDropped (const SourceDetails& s)
 }
 
 // =====================================================================  LibraryView
-LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e), samplerView (e)
+LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
 {
     auto& h = table.getHeader();
     h.addColumn ("TITLE", colTitle, 320, 80, 2000, juce::TableHeaderComponent::defaultFlags);
@@ -98,7 +118,6 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e), samp
 
     analyseButton.onClick = [this] { library.analyseAll (engine.formats); };
     addAndMakeVisible (analyseButton);
-    addAndMakeVisible (samplerView);
 
     library.addChangeListener (this);
     rebuild();
@@ -160,8 +179,6 @@ void LibraryView::resized()
 {
     auto r = getLocalBounds().reduced (6);
     auto left = r.removeFromLeft (220);
-    samplerView.setBounds (left.removeFromBottom (juce::jmin (150, left.getHeight() / 2)));
-    left.removeFromBottom (6);
     analyseButton.setBounds (left.removeFromBottom (26));
     left.removeFromBottom (4);
     sources.setBounds (left);
