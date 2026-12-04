@@ -32,6 +32,7 @@ private:
     WaveformStack waves { engine };
     std::array<std::unique_ptr<DeckView>, 4> deckViews;
     MixerView mixer { engine };
+    MiniMixer miniMixer { engine };
     LibraryView libraryView { library, engine };
     SamplerView samplerView { engine };
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },

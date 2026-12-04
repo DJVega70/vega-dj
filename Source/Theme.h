@@ -11,15 +11,15 @@
 namespace Theme
 {
     // canvas
-    const juce::Colour bg        { 0xff0b0b0c };
-    const juce::Colour panel     { 0xff161617 };
-    const juce::Colour panel2    { 0xff1e1e20 };
-    const juce::Colour raised    { 0xff28282b };
-    const juce::Colour line      { 0xff2e2e31 };
+    const juce::Colour bg        { 0xff000000 };
+    const juce::Colour panel     { 0xff0b0b0c };
+    const juce::Colour panel2    { 0xff151517 };
+    const juce::Colour raised    { 0xff202023 };
+    const juce::Colour line      { 0xff26262a };
     const juce::Colour text      { 0xfff2f2f5 };
     const juce::Colour textDim   { 0xff8a8a94 };
     const juce::Colour textFaint { 0xff55555e };
-    const juce::Colour accent    { 0xff2f8cff };   // djay blue
+    const juce::Colour accent    { 0xff1e7bff };   // blue (lit keys, selection)
     const juce::Colour orange    { 0xffff6b2c };   // djay orange
     const juce::Colour green     { 0xff2bd67b };
     const juce::Colour purple    { 0xffb06bff };
@@ -28,8 +28,8 @@ namespace Theme
     const juce::Colour gold      { 0xffd9b45a };   // Vega Productions wordmark
 
     // waveform bands
-    const juce::Colour waveLow   { 0xff1b6cff };
-    const juce::Colour waveMid   { 0xffff9f1a };
+    const juce::Colour waveLow   { 0xff1f63ff };
+    const juce::Colour waveMid   { 0xffe8962a };
     const juce::Colour waveHigh  { 0xfff4f4f8 };
 
     inline juce::Colour deck (int index)
@@ -266,6 +266,65 @@ namespace paint
         }
     }
 
+    /** Flat key (performance-software style): dark rounded box, solid blue (or given colour) fill when on. */
+    inline void flatKey (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool over, bool down, juce::Colour lit, const juce::String& label, float fontH)
+    {
+        auto b = r.reduced (1.0f);
+        if (down) b = b.reduced (0.5f);
+        g.setColour (on ? lit : juce::Colour (over ? 0xff26262a : 0xff1b1b1e));
+        g.fillRoundedRectangle (b, 2.5f);
+        if (! on) { g.setColour (juce::Colour (0xff303035)); g.drawRoundedRectangle (b.reduced (0.5f), 2.5f, 1.0f); }
+        if (label.isNotEmpty())
+        {
+            g.setFont (Theme::ui (fontH, true));
+            g.setColour (on ? (lit.getPerceivedBrightness() > 0.65f ? juce::Colours::black : juce::Colours::white) : juce::Colour (0xffc9c9d0));
+            g.drawFittedText (label, b.toNearestInt().reduced (2, 0), juce::Justification::centred, 2, 0.75f);
+        }
+    }
+
+    /** Round transport key (CUE / PLAY): coloured ring, filled when on. */
+    inline void roundKey (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool down, juce::Colour c, const juce::String& label, float fontH)
+    {
+        const float d = juce::jmin (r.getWidth(), r.getHeight()) - 2.0f;
+        auto b = r.withSizeKeepingCentre (d, d);
+        if (down) b = b.reduced (1.0f);
+        g.setColour (juce::Colour (0xff111113));
+        g.fillEllipse (b);
+        if (on) { g.setColour (c.withAlpha (0.25f)); g.fillEllipse (b.reduced (2.0f)); }
+        g.setColour (on ? c : c.withAlpha (0.55f));
+        g.drawEllipse (b.reduced (1.0f), 2.0f);
+        if (label == "PLAY")
+        {
+            juce::Path p;
+            const auto cc = b.getCentre();
+            const float s = d * 0.18f;
+            p.addTriangle (cc.x - s * 0.7f, cc.y - s, cc.x - s * 0.7f, cc.y + s, cc.x + s, cc.y);
+            g.setColour (on ? c : c.withAlpha (0.8f));
+            g.fillPath (p);
+            g.fillRect (cc.x + s * 1.1f, cc.y - s, s * 0.28f, s * 2.0f);
+            g.fillRect (cc.x + s * 1.55f, cc.y - s, s * 0.28f, s * 2.0f);
+        }
+        else
+        {
+            g.setFont (Theme::ui (fontH, true));
+            g.setColour (on ? c.brighter (0.3f) : c);
+            g.drawText (label, b, juce::Justification::centred);
+        }
+    }
+
+    /** Pad shown as a list entry: colour square + label (the deck's pad / FX list). */
+    inline void listPad (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool bright, bool down, const juce::String& label, float fontH)
+    {
+        const bool assigned = ! c.isTransparent() && c.getAlpha() > 0;
+        if (down || bright) { g.setColour ((assigned ? c.withAlpha (1.0f) : Theme::accent).withAlpha (down ? 0.45f : 0.22f)); g.fillRect (r.reduced (0, 1)); }
+        auto sq = r.withWidth (r.getHeight()).reduced (r.getHeight() * 0.28f);
+        g.setColour (assigned ? c.withAlpha (1.0f) : juce::Colour (0xff3a3a40));
+        g.fillRect (sq);
+        g.setFont (Theme::ui (fontH, false));
+        g.setColour (assigned ? Theme::text : Theme::textDim);
+        g.drawText (label, r.withTrimmedLeft (r.getHeight() + 2).toNearestInt(), juce::Justification::centredLeft, true);
+    }
+
     /** LED meter column, bottom up. level 0..1 linear peak. */
     inline void meter (juce::Graphics& g, juce::Rectangle<float> r, float level)
     {
@@ -326,9 +385,9 @@ public:
         setColour (juce::TextButton::buttonOnColourId, accent);
         setColour (juce::TextButton::textColourOffId, text);
         setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-        setColour (juce::ListBox::backgroundColourId, panel);
+        setColour (juce::ListBox::backgroundColourId, bg);
         setColour (juce::ListBox::outlineColourId, line);
-        setColour (juce::TableHeaderComponent::backgroundColourId, panel2);
+        setColour (juce::TableHeaderComponent::backgroundColourId, panel);
         setColour (juce::TableHeaderComponent::textColourId, textDim);
         setColour (juce::TableHeaderComponent::outlineColourId, line);
         setColour (juce::TableHeaderComponent::highlightColourId, raised);
@@ -364,7 +423,7 @@ public:
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
-        paint::key (g, b.getLocalBounds().toFloat(), b.getToggleState(), over, down, b.findColour (juce::TextButton::buttonOnColourId));
+        paint::flatKey (g, b.getLocalBounds().toFloat(), b.getToggleState(), over, down, b.findColour (juce::TextButton::buttonOnColourId), {}, 11.0f);
     }
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override

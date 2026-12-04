@@ -201,3 +201,100 @@ void MixerView::mouseDown (const juce::MouseEvent& e)
         m.showMenuAsync ({}, [this] (int r) { if (r > 0) engine.beatChannel.store (r - 1); });
     }
 }
+
+// =====================================================================  MiniMixer
+MiniMixer::MiniMixer (Engine& e) : engine (e)
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& s = strips[(size_t) i];
+        auto& c = engine.channels[(size_t) i];
+        auto knob = [&] (std::atomic<float>& v, juce::Colour col)
+        {
+            auto k = std::make_unique<ui::Knob> (juce::String(), col, true);
+            k->get = [&v] { return v.load(); };
+            k->set = [&v] (float x) { v.store (x); };
+            addChildComponent (*k);
+            return k;
+        };
+        s.trim = knob (c.trim, Theme::text);
+        s.hi = knob (c.hi, Theme::text);
+        s.mid = knob (c.mid, Theme::text);
+        s.low = knob (c.low, Theme::text);
+        s.color = knob (c.color, Theme::accent);
+        s.cue = std::make_unique<ui::Key> ("CUE", Theme::orange);
+        s.cue->fontH = 9.0f;
+        s.cue->isOn = [&c] { return c.cue.load(); };
+        s.cue->onDown = [&c] { c.cue.store (! c.cue.load()); };
+        addChildComponent (*s.cue);
+        s.fader = std::make_unique<ui::Fader> (true, Theme::text);
+        s.fader->defaultValue = 1.0f;
+        s.fader->get = [&c] { return c.fader.load(); };
+        s.fader->set = [&c] (float v) { c.fader.store (v); };
+        addChildComponent (*s.fader);
+    }
+    crossfader.get = [this] { return engine.crossfader.load(); };
+    crossfader.set = [this] (float v) { engine.crossfader.store (v); };
+    headMix.get = [this] { return engine.headMix.load(); };
+    headMix.set = [this] (float v) { engine.headMix.store (v); };
+    addAndMakeVisible (crossfader);
+    addAndMakeVisible (headMix);
+}
+
+void MiniMixer::resized()
+{
+    for (auto& s : strips)
+        for (juce::Component* c : std::initializer_list<juce::Component*> { s.trim.get(), s.hi.get(), s.mid.get(), s.low.get(), s.color.get(), s.cue.get(), s.fader.get() })
+            c->setVisible (false);
+    auto r = getLocalBounds().reduced (4, 4);
+    auto bottom = r.removeFromBottom (30);
+    headMix.setBounds (bottom.removeFromLeft (30));
+    mixLabel = headMix.getBounds().translated (0, -2);
+    crossfader.setBounds (bottom.reduced (4, 3));
+    r.removeFromBottom (4);
+    labelCol = r.removeFromLeft (26);
+    if (visible.empty()) return;
+    const int sw = r.getWidth() / (int) visible.size();
+    for (size_t k = 0; k < visible.size(); ++k)
+    {
+        auto& s = strips[(size_t) visible[k]];
+        auto col = r.withX (r.getX() + (int) k * sw).withWidth (sw).reduced (2, 0);
+        s.header = col.removeFromTop (14);
+        const int kh = juce::jlimit (18, 34, (col.getHeight() - 90) / 5);
+        int i = 0;
+        for (auto* knob : { s.trim.get(), s.hi.get(), s.mid.get(), s.low.get(), s.color.get() })
+        {
+            auto kr = col.removeFromTop (kh);
+            rows[(size_t) i++] = kr.withX (labelCol.getX()).withWidth (labelCol.getWidth());
+            knob->setBounds (kr.withSizeKeepingCentre (kh, kh));
+            knob->setVisible (true);
+        }
+        col.removeFromTop (3);
+        s.cue->setBounds (col.removeFromTop (18).reduced (4, 0));
+        s.cue->setVisible (true);
+        col.removeFromTop (3);
+        s.meter = col.removeFromRight (4);
+        s.fader->setBounds (col);
+        s.fader->setVisible (true);
+    }
+}
+
+void MiniMixer::paint (juce::Graphics& g)
+{
+    g.setColour (Theme::panel);
+    g.fillRect (getLocalBounds());
+    g.setColour (Theme::line);
+    g.drawRect (getLocalBounds());
+    static const char* names[] { "TRIM", "HIGH", "MID", "LOW", "CFX" };
+    for (int i = 0; i < 5; ++i)
+        if (! rows[(size_t) i].isEmpty())
+            paint::label (g, rows[(size_t) i], names[i], i == 4 ? Theme::accent : Theme::textDim, 8.0f, juce::Justification::centredLeft);
+    for (auto d : visible)
+    {
+        auto& s = strips[(size_t) d];
+        g.setColour (Theme::deck (d));
+        g.setFont (Theme::ui (10.0f, true));
+        g.drawText (juce::String (d + 1) + (engine.channels[(size_t) d].usbSource.load() ? "" : " LINE"), s.header, juce::Justification::centred);
+        paint::meter (g, s.meter.toFloat(), engine.channels[(size_t) d].peak.load());
+    }
+}

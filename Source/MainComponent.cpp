@@ -160,7 +160,8 @@ MainComponent::MainComponent()
         deckViews[(size_t) i]->onLoadFile = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
         addChildComponent (*deckViews[(size_t) i]);
     }
-    addAndMakeVisible (mixer);
+    addChildComponent (mixer);
+    addAndMakeVisible (miniMixer);
     addAndMakeVisible (libraryView);
     addAndMakeVisible (samplerView);
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
@@ -187,12 +188,12 @@ MainComponent::MainComponent()
     rec.onDown = [this] { toggleRecording(); };
     settings.onDown = [this] { openSettings(); };
     mixerKey.isOn = [this] { return showMixer; };
-    mixerKey.onDown = [this] { showMixer = ! showMixer; props.getUserSettings()->setValue ("showMixer", showMixer); resized(); };
+    mixerKey.onDown = [this] { showMixer = ! showMixer; props.getUserSettings()->setValue ("showMixer2", showMixer); resized(); };
     libraryBig.isOn = [this] { return bigLibrary; };
     libraryBig.onDown = [this] { bigLibrary = ! bigLibrary; resized(); };
     for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
-    showMixer = p->getBoolValue ("showMixer", false);
+    showMixer = p->getBoolValue ("showMixer2", true);
     setDeckCount (p->getIntValue ("decks", 2));
     setWantsKeyboardFocus (true);
     setSize (1600, 940);
@@ -325,7 +326,7 @@ void MainComponent::timerCallback()
         waves.laneDecks = { l, r, 2, 3 };
         if (! deckViews[(size_t) l]->isVisible() || ! deckViews[(size_t) r]->isVisible()) resized();
     }
-    if (showMixer) mixer.refresh();
+    if (showMixer) miniMixer.repaint();
     samplerView.repaint();
     bool anyPlaying = false;
     for (auto& d : engine.decks) anyPlaying |= d->playing.load();
@@ -337,57 +338,53 @@ void MainComponent::timerCallback()
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    topBar = r.removeFromTop (38);
+    topBar = r.removeFromTop (30);
     {
-        auto t = topBar.reduced (8, 6);
-        settings.setBounds (t.removeFromRight (78)); t.removeFromRight (6);
-        rec.setBounds (t.removeFromRight (52)); t.removeFromRight (6);
-        libraryBig.setBounds (t.removeFromRight (70)); t.removeFromRight (6);
-        mixerKey.setBounds (t.removeFromRight (62)); t.removeFromRight (14);
-        fourDecks.setBounds (t.removeFromRight (66)); t.removeFromRight (4);
-        twoDecks.setBounds (t.removeFromRight (66));
+        auto t = topBar.reduced (6, 4);
+        t.removeFromRight (64);    // clock
+        settings.setBounds (t.removeFromRight (70)); t.removeFromRight (4);
+        rec.setBounds (t.removeFromRight (44)); t.removeFromRight (4);
+        libraryBig.setBounds (t.removeFromRight (62)); t.removeFromRight (4);
+        mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (12);
+        fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
+        twoDecks.setBounds (t.removeFromRight (58));
     }
-    r.removeFromTop (4);
-    const int waveH = bigLibrary ? (deckCount == 4 ? 4 * 34 : 2 * 48) : (deckCount == 4 ? 4 * 60 : 2 * 104);
-    waves.setBounds (r.removeFromTop (waveH).reduced (6, 0));
-    r.removeFromTop (6);
+    const int waveH = bigLibrary ? (deckCount == 4 ? 4 * 32 : 2 * 44) : (deckCount == 4 ? 4 * 56 : 2 * 92);
+    waves.setBounds (r.removeFromTop (waveH));
 
     int deckH = 0;
     if (! bigLibrary)
     {
-        const int want = showMixer ? 450 : (deckCount == 4 ? 2 * 176 : 286);
-        deckH = juce::jmax (deckCount == 4 ? 260 : 220, juce::jmin (want, r.getHeight() - 270));
+        const int want = deckCount == 4 ? 2 * 170 : 272;
+        deckH = juce::jmax (deckCount == 4 ? 250 : 200, juce::jmin (want, r.getHeight() - 240));
     }
-    auto row = r.removeFromTop (deckH).reduced (6, 0);
+    auto row = r.removeFromTop (deckH);
     for (auto& d : deckViews) d->setVisible (false);
-    mixer.setVisible (deckH > 0 && showMixer);
+    mixer.setVisible (false);
+    miniMixer.setVisible (deckH > 0 && showMixer);
     if (deckH > 0)
     {
         if (showMixer)
         {
-            const int mixW = juce::jlimit (440, 520, row.getWidth() / 3);
+            if (deckCount == 4) miniMixer.setChannels ({ 2, 0, 1, 3 });
+            else miniMixer.setChannels ({ ctl.activeDeck[0].load(), ctl.activeDeck[1].load() });
+            const int mixW = miniMixer.preferredWidth();
             const int side = (row.getWidth() - mixW) / 2;
             auto left = row.removeFromLeft (side);
             auto right = row.removeFromRight (side);
-            mixer.setBounds (row.reduced (6, 0));
+            miniMixer.setBounds (row);
             layoutDecks (left, right);
         }
         else
         {
             auto left = row.removeFromLeft (row.getWidth() / 2);
-            left.removeFromRight (3);
-            row.removeFromLeft (3);
             layoutDecks (left, row);
         }
     }
-    r.removeFromTop (6);
     samplerView.setVisible (! bigLibrary);
     if (! bigLibrary)
-    {
-        samplerView.setBounds (r.removeFromTop (58).reduced (6, 0));
-        r.removeFromTop (6);
-    }
-    libraryView.setBounds (r.reduced (6, 0).withTrimmedBottom (6));
+        samplerView.setBounds (r.removeFromTop (46));
+    libraryView.setBounds (r);
 }
 
 void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int> right)
@@ -395,8 +392,8 @@ void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int>
     auto place = [this] (int d, juce::Rectangle<int> b) { deckViews[(size_t) d]->setBounds (b); deckViews[(size_t) d]->setVisible (true); };
     if (deckCount == 4)
     {
-        place (0, left.removeFromTop (left.getHeight() / 2).withTrimmedBottom (3)); place (2, left.withTrimmedTop (3));
-        place (1, right.removeFromTop (right.getHeight() / 2).withTrimmedBottom (3)); place (3, right.withTrimmedTop (3));
+        place (0, left.removeFromTop (left.getHeight() / 2)); place (2, left);
+        place (1, right.removeFromTop (right.getHeight() / 2)); place (3, right);
     }
     else
     {
@@ -414,17 +411,20 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Theme::line);
     g.fillRect (topBar.withTop (topBar.getBottom() - 1));
 
-    g.setFont (Theme::ui (15.0f, true));
+    g.setColour (Theme::textDim);
+    g.setFont (Theme::mono (12.0f, true));
+    g.drawText (juce::Time::getCurrentTime().formatted ("%H:%M"), topBar.withTrimmedRight (10).removeFromRight (60), juce::Justification::centredRight);
+    g.setFont (Theme::ui (12.5f, true));
     g.setColour (Theme::gold);
-    g.drawText ("VEGA PRODUCTIONS", t.removeFromLeft (160), juce::Justification::centredLeft);
+    g.drawText ("VEGA PRODUCTIONS", t.removeFromLeft (132), juce::Justification::centredLeft);
     g.setColour (Theme::text);
-    g.drawText ("DJ", t.removeFromLeft (30), juce::Justification::centredLeft);
-    t.removeFromLeft (16);
+    g.drawText ("DJ  PERFORMANCE", t.removeFromLeft (120), juce::Justification::centredLeft);
+    t.removeFromLeft (8);
 
     // master tempo
     const int m = engine.syncMasterDeck.load();
-    g.setFont (Theme::mono (16.0f, true));
-    g.setColour (m >= 0 ? Theme::deck (m) : Theme::textDim);
+    g.setFont (Theme::mono (12.5f, true));
+    g.setColour (m >= 0 ? Theme::text : Theme::textDim);
     g.drawText (m >= 0 ? juce::String (engine.decks[(size_t) m]->effBpm.load(), 1) + " BPM" : "--- BPM", t.removeFromLeft (110), juce::Justification::centredLeft);
 
     // controller

@@ -87,16 +87,20 @@ struct Key : juce::Component
     juce::Colour lit = Theme::accent;
     float fontH = 11.0f;
     bool isPad = false;                 // rubber performance pad look
+    enum class Style { hardware, flat, round, list } style = Style::flat;
     std::function<bool()> isBright;     // pads: held / playing
 
     Key (juce::String t, juce::Colour c) : text (std::move (t)), lit (c) {}
 
     void paint (juce::Graphics& g) override
     {
-        if (isPad)
-            paint::pad (g, getLocalBounds().toFloat(), (isOn && isOn()) ? lit : juce::Colour(), isBright ? isBright() : false, down, text, fontH);
-        else
-            paint::key (g, getLocalBounds().toFloat(), isOn ? isOn() : false, isMouseOver(), down, lit, text, fontH);
+        const bool on = isOn ? isOn() : false;
+        const auto r = getLocalBounds().toFloat();
+        if (style == Style::list) paint::listPad (g, r, on ? lit : juce::Colour(), isBright ? isBright() : false, down, text, fontH);
+        else if (isPad) paint::pad (g, r, on ? lit : juce::Colour(), isBright ? isBright() : false, down, text, fontH);
+        else if (style == Style::round) paint::roundKey (g, r, on, down, lit, text, fontH);
+        else if (style == Style::flat) paint::flatKey (g, r, on, isMouseOver(), down, lit, text, fontH);
+        else paint::key (g, r, on, isMouseOver(), down, lit, text, fontH);
     }
     void mouseDown (const juce::MouseEvent& e) override
     {

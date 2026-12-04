@@ -61,7 +61,8 @@ private:
     ui::Key play, cue, syncKey, keylockKey, quantKey, slipKey, vinylKey, loopIn, loopOut, loopHalf, loop4, loopDouble, loopExit, jumpBack, jumpFwd, rangeKey;
     ui::Fader tempoFader;
     juce::OwnedArray<ui::Key> pads, modeTabs;
-    juce::Rectangle<int> headerArea, overviewArea, jogArea, infoArea, padLabelArea;
+    juce::Rectangle<int> headerArea, overviewArea, jogArea, infoArea, padLabelArea, padListArea;
+    double loopBeats = 4.0;
     juce::Image overviewImage;
     juce::uint32 overviewFor = 0;
     int overviewWidth = 0;

@@ -50,8 +50,8 @@ void SamplerView::paint (juce::Graphics& g)
         auto& s = engine.sampler[(size_t) i];
         const bool loaded = s.ui != nullptr;
         const bool playing = s.playing.load();
-        paint::pad (g, slotBounds (i).toFloat(), loaded ? (playing ? Theme::yellow : Theme::purple) : juce::Colour(), playing, pressed == i,
-                    loaded ? juce::String (i + 1) + "  " + s.ui->name : juce::String (i + 1), 9.5f);
+        paint::flatKey (g, slotBounds (i).toFloat().reduced (1.0f, 2.0f), loaded, false, pressed == i, playing ? Theme::yellow : juce::Colour (0xff7a4fd6),
+                        loaded ? juce::String (i + 1) + "  " + s.ui->name : juce::String (i + 1), 9.5f);
     }
 }
 
@@ -102,12 +102,12 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
     h.addColumn ("KEY", colKey, 60, 40, 100, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("TIME", colTime, 70, 50, 100, juce::TableHeaderComponent::defaultFlags);
     h.setStretchToFitActive (true);
-    table.setRowHeight (24);
+    table.setRowHeight (21);
     table.setMultipleSelectionEnabled (false);
-    table.setColour (juce::ListBox::backgroundColourId, Theme::panel);
+    table.setColour (juce::ListBox::backgroundColourId, Theme::bg);
     addAndMakeVisible (table);
 
-    sources.setRowHeight (24);
+    sources.setRowHeight (21);
     sources.setColour (juce::ListBox::backgroundColourId, Theme::panel);
     addAndMakeVisible (sources);
 
@@ -177,20 +177,22 @@ void LibraryView::rebuild()
 
 void LibraryView::resized()
 {
-    auto r = getLocalBounds().reduced (6);
-    auto left = r.removeFromLeft (220);
-    analyseButton.setBounds (left.removeFromBottom (26));
+    auto r = getLocalBounds().reduced (4);
+    auto left = r.removeFromLeft (200);
+    analyseButton.setBounds (left.removeFromBottom (22));
     left.removeFromBottom (4);
     sources.setBounds (left);
     r.removeFromLeft (6);
-    search.setBounds (r.removeFromTop (28));
+    search.setBounds (r.removeFromTop (24));
     r.removeFromTop (4);
     table.setBounds (r);
 }
 
 void LibraryView::paint (juce::Graphics& g)
 {
-    paint::panelBox (g, getLocalBounds().toFloat().reduced (1.0f));
+    g.fillAll (Theme::bg);
+    g.setColour (Theme::line);
+    g.drawRect (getLocalBounds());
     if (library.isScanning() || library.analyseTotal.load() > library.analysedCount.load())
     {
         juce::String s = library.isScanning() ? "Scanning folders..." : "Analysing " + juce::String (library.analysedCount.load()) + " / " + juce::String (library.analyseTotal.load());
@@ -204,7 +206,7 @@ int LibraryView::getNumRows() { return (int) rows.size(); }
 
 void LibraryView::paintRowBackground (juce::Graphics& g, int row, int, int, bool selected)
 {
-    g.fillAll (selected ? Theme::accent.withAlpha (0.35f) : (row % 2 ? Theme::panel : Theme::panel2.withAlpha (0.5f)));
+    g.fillAll (selected ? juce::Colour (0xff1c4f9c) : (row % 2 ? Theme::bg : Theme::panel));
 }
 
 void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, bool)
@@ -213,7 +215,7 @@ void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, 
     const auto& t = rows[(size_t) row];
     bool played = false;
     for (auto& x : library.history) if (x.file == t.file) { played = true; break; }
-    g.setFont (Theme::ui (13.0f, col == colTitle));
+    g.setFont (Theme::ui (12.0f, col == colTitle));
     g.setColour (played ? Theme::textDim : Theme::text);
     juce::String s;
     switch (col)
@@ -267,9 +269,9 @@ juce::var LibraryView::getDragSourceDescription (const juce::SparseSet<int>& sel
 void LibraryView::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
 {
     const bool current = row == source;
-    if (current) { g.setColour (Theme::accent.withAlpha (0.3f)); g.fillRect (0, 0, w, h); }
+    if (current) { g.setColour (juce::Colour (0xff1c4f9c)); g.fillRect (0, 0, w, h); }
     juce::ignoreUnused (selected);
-    g.setFont (Theme::ui (13.0f, current));
+    g.setFont (Theme::ui (12.0f, current));
     if (row == 0) { g.setColour (Theme::text); g.drawText ("All Tracks  (" + juce::String ((int) library.tracks.size()) + ")", 10, 0, w - 12, h, juce::Justification::centredLeft); }
     else if (row == 1) { g.setColour (Theme::text); g.drawText ("History", 10, 0, w - 12, h, juce::Justification::centredLeft); }
     else if (row - 2 < library.folders.size())

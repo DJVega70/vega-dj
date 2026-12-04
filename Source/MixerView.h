@@ -30,3 +30,30 @@ private:
     juce::Rectangle<int> fxTypeArea, fxChArea, masterMeterArea, fxBeatArea, labelGutter;
     std::array<juce::Rectangle<int>, 5> knobRows;
 };
+
+/** Slim centre mixer between the decks (TRIM, HI/MID/LOW, COLOR, CUE, fader per channel + phones / crossfader). */
+class MiniMixer : public juce::Component
+{
+public:
+    explicit MiniMixer (Engine&);
+    void setChannels (std::vector<int> chans) { visible = std::move (chans); resized(); }
+    int preferredWidth() const { return 30 + (int) visible.size() * 50; }
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    Engine& engine;
+    std::vector<int> visible { 0, 1 };
+    struct Strip
+    {
+        std::unique_ptr<ui::Knob> trim, hi, mid, low, color;
+        std::unique_ptr<ui::Key> cue;
+        std::unique_ptr<ui::Fader> fader;
+        juce::Rectangle<int> meter, header;
+    };
+    std::array<Strip, 4> strips;
+    ui::Fader crossfader { false, Theme::text };
+    ui::Knob headMix { {}, Theme::text };
+    juce::Rectangle<int> labelCol, mixLabel;
+    std::array<juce::Rectangle<int>, 5> rows;
+};
