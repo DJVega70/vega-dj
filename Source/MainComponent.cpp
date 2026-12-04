@@ -713,27 +713,30 @@ juce::File MainComponent::pluginListFile()
     return props.getUserSettings()->getFile().getSiblingFile ("vst3-plugins.xml");
 }
 
-void MainComponent::scanPlugins (std::function<void()> then)
+void MainComponent::scanPlugins (std::function<void()> then, bool retrySkipped)
 {
     struct Scan : juce::ThreadWithProgressWindow
     {
         Scan (VstRack& r, juce::StringArray f) : juce::ThreadWithProgressWindow ("Scanning VST3 plug-ins...", true, true), rack (r), folders (std::move (f)) {}
         void run() override
         {
-            rack.scan (folders, [this] (float p, const juce::String& file)
+            rack.scan (folders, juce::File::getSpecialLocation (juce::File::currentExecutableFile), [this] (float p, const juce::String& file)
             {
                 setProgress (p);
                 setStatusMessage (juce::File (file).getFileName());
                 return ! threadShouldExit();
-            });
+            }, save, retry);
         }
         void threadComplete (bool) override { if (done) done(); }
         VstRack& rack;
         juce::StringArray folders;
-        std::function<void()> done;
+        std::function<void()> done, save;
+        bool retry = false;
     };
     auto folders = juce::StringArray::fromTokens (props.getUserSettings()->getValue ("vstFolders"), ";", {});
     auto* s = new Scan (vstRack, folders);
+    s->retry = retrySkipped;
+    s->save = [this] { if (auto xml = vstRack.known.createXml()) xml->writeTo (pluginListFile()); };
     s->done = [this, s, then]
     {
         if (auto xml = vstRack.known.createXml()) xml->writeTo (pluginListFile());
@@ -791,7 +794,17 @@ void MainComponent::openVstRack()
                 for (juce::Component* c : std::initializer_list<juce::Component*> { &r.plugin, &r.target, r.on.get(), &r.edit, &r.remove }) addAndMakeVisible (c);
             }
             scan.setButtonText ("Scan for VST3 plug-ins");
-            scan.onClick = [this] { main.scanPlugins ([this] { refresh(); }); };
+            scan.onClick = [this]
+            {
+                if (rack.skippedCount() == 0) { main.scanPlugins ([this] { refresh(); }); return; }
+                juce::PopupMenu m;
+                m.addItem (1, "Scan for new plug-ins");
+                m.addItem (2, "Rescan, and retry the " + juce::String (rack.skippedCount()) + " skipped");
+                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scan), [this] (int r)
+                {
+                    if (r > 0) main.scanPlugins ([this] { refresh(); }, r == 2);
+                });
+            };
             folder.setButtonText ("Add folder...");
             folder.onClick = [this]
             {
@@ -881,7 +894,8 @@ void MainComponent::openVstRack()
             }
             g.setColour (Theme::textDim);
             g.setFont (Theme::ui (10.5f));
-            g.drawText (juce::String (rack.known.getNumTypes()) + " plug-ins known", getLocalBounds().reduced (16).removeFromBottom (30), juce::Justification::centredRight);
+            g.drawText (juce::String (rack.known.getNumTypes()) + " plug-ins" + (rack.skippedCount() > 0 ? ", " + juce::String (rack.skippedCount()) + " skipped (crashed or not usable)" : juce::String()),
+                        getLocalBounds().reduced (16).removeFromBottom (30).withTrimmedLeft (330), juce::Justification::centredRight, true);
         }
         struct Row { juce::TextButton plugin, edit, remove; juce::ComboBox target; std::unique_ptr<ui::Key> on; };
         MainComponent& main;
@@ -901,7 +915,7 @@ void MainComponent::openVstRack()
     rackWindow->setContentOwned (new RackView (*this), true);
     rackWindow->centreWithSize (rackWindow->getWidth(), rackWindow->getHeight());
     rackWindow->setVisible (true);
-    if (vstRack.known.getNumTypes() == 0) scanPlugins ({});
+    if (vstRack.known.getNumTypes() == 0 && vstRack.skippedCount() == 0) scanPlugins ({});
 }
 
 void MainComponent::exportUsb (int preselect)

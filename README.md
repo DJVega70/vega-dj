@@ -62,7 +62,7 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 
 **Ableton Link and VST effects**
 - **LINK** (top bar): tempo and bar sync with Ableton Live, FL Studio, Traktor, rekordbox, phone apps and anything else with Link on the same network. The key shows how many apps are connected. By default your master deck leads the session while it plays; when nothing is playing, SYNC decks follow the session. Settings > ABLETON LINK can make the session always lead.
-- **VST FX** (top bar): two VST3 effect units. Pick a plug-in, put it on CH1-CH4 (after the fader) or on the master, switch it ON and press EDIT for its window. Plug-ins get the master tempo and beat, so synced delays stay in time. The first open scans the standard VST3 folder; "Add folder..." scans other places. The units and their settings come back next time.
+- **VST FX** (top bar): two VST3 effect units. Pick a plug-in, put it on CH1-CH4 (after the fader) or on the master, switch it ON and press EDIT for its window. Plug-ins get the master tempo and beat, so synced delays stay in time. The first open scans the standard VST3 folder; "Add folder..." scans other places. Each plug-in is checked in a separate process, so one that crashes or hangs is skipped (and listed as skipped) instead of closing the app; Scan > "retry the skipped" tries them again. The units and their settings come back next time.
 
 **rekordbox import and track prep**
 - **TOOLS > + Import rekordbox library**: in rekordbox choose File > Export Collection in xml format, then pick that file here. It brings in beat grids (including variable-tempo grids, which become fluid grids), hot cues A-H, memory cues, key, star rating, colour and every playlist (folders become "Folder / Playlist"). Imported tracks skip analysis.

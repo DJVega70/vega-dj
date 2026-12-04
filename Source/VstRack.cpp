@@ -12,22 +12,56 @@ VstRack::~VstRack()
     for (auto& u : units) { u.ui = nullptr; u.current.reset(); u.pending.reset(); u.retired.reset(); }
 }
 
-void VstRack::scan (const juce::StringArray& extra, std::function<bool (float, const juce::String&)> progress)
+void VstRack::scan (const juce::StringArray& extra, const juce::File& scanner, std::function<bool (float, const juce::String&)> progress,
+                    std::function<void()> save, bool retrySkipped)
 {
+    if (retrySkipped) known.clearBlacklistedFiles();
     for (auto* f : formats.getFormats())
     {
         auto where = f->getDefaultLocationsToSearch();
         for (auto& e : extra) if (juce::File::isAbsolutePath (e) && juce::File (e).isDirectory()) where.add (juce::File (e));
-        auto pedal = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj-scan-" + f->getName() + ".txt");
-        juce::PluginDirectoryScanner scanner (known, *f, where, true, pedal, true);
-        juce::String next;
-        while (true)
+        const auto files = f->searchPathsForPlugins (where, true, true);
+        for (int i = 0; i < files.size(); ++i)
         {
-            next = scanner.getNextPluginFileThatWillBeScanned();
-            if (progress && ! progress (scanner.getProgress(), next)) break;
-            if (! scanner.scanNextFile (true, next)) break;
+            const auto& file = files[i];
+            if (progress && ! progress ((float) i / (float) juce::jmax (1, files.size()), file)) return;
+            if (known.getBlacklistedFiles().contains (file) || known.isListingUpToDate (file, *f)) continue;
+
+            const auto out = juce::File::createTempFile (".xml");
+            juce::ChildProcess p;
+            bool ok = false;
+            if (p.start (juce::StringArray { scanner.getFullPathName(), scanArg, file.quoted(), out.getFullPathName().quoted() }, 0))
+            {
+                // give a slow plug-in 60 s; keep the Cancel button responsive
+                for (int t = 0; t < 600 && p.isRunning(); ++t)
+                {
+                    p.waitForProcessToFinish (100);
+                    if (progress && ! progress ((float) i / (float) juce::jmax (1, files.size()), file)) { p.kill(); out.deleteFile(); return; }
+                }
+                if (p.isRunning()) p.kill();
+                if (auto xml = juce::parseXML (out))
+                    for (auto* e : xml->getChildIterator())
+                    {
+                        juce::PluginDescription d;
+                        if (d.loadFromXml (*e)) { known.addType (d); ok = true; }
+                    }
+            }
+            out.deleteFile();
+            if (! ok) known.addToBlacklist (file);   // crashed, hung, or isn't an effect we can use: skip it from now on
+            if (save) save();
         }
     }
+}
+
+bool VstRack::scanOneFile (const juce::String& file, const juce::File& out)
+{
+    VstRack r;
+    juce::OwnedArray<juce::PluginDescription> found;
+    for (auto* f : r.formats.getFormats())
+        if (f->fileMightContainThisPluginType (file)) f->findAllTypesForFile (found, file);
+    juce::XmlElement x ("PLUGINS");
+    for (auto* d : found) x.addChildElement (d->createXml().release());
+    return ! found.isEmpty() && x.writeTo (out);
 }
 
 void VstRack::prepareInstance (juce::AudioPluginInstance& p, juce::AudioBuffer<float>& scratch) const

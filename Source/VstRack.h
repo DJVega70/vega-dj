@@ -18,8 +18,15 @@ public:
     juce::KnownPluginList known;
 
     // ---- message thread
-    /** Scans the standard VST3 folders (plus extra). progress: 0..1 and the file being scanned. Runs on the calling thread. */
-    void scan (const juce::StringArray& extraFolders, std::function<bool (float, const juce::String&)> progress);
+    /** Scans the standard VST3 folders (plus extra), each plug-in in its own process (scanner: usually this app's exe).
+        A plug-in that crashes, hangs or fails is skipped and remembered (blacklisted). save() runs after every file.
+        progress: 0..1 and the file being scanned; return false to stop. Runs on the calling thread. */
+    void scan (const juce::StringArray& extraFolders, const juce::File& scanner, std::function<bool (float, const juce::String&)> progress,
+               std::function<void()> save = {}, bool retrySkipped = false);
+    /** In the scanner process: describe the plug-ins in one file, written as XML. */
+    static bool scanOneFile (const juce::String& pluginFile, const juce::File& out);
+    static constexpr const char* scanArg = "--vega-scan-plugin";
+    int skippedCount() const { return known.getBlacklistedFiles().size(); }
     void load (int unit, const juce::PluginDescription&, std::function<void (const juce::String& error)> done = {});
     void unload (int unit);
     /** Prepares a created instance and hands it to the audio thread (message thread). */
