@@ -55,6 +55,7 @@ public:
     std::atomic<int> keyShift { 0 };            // semitones
     std::atomic<bool> jogTouch { false };
     std::atomic<int> jogScratchTicks { 0 }, jogBendTicks { 0 }, jogSearchTicks { 0 };
+    std::atomic<int> preTrigger { 0 };          // hot cues while playing: 0 instant, 1 on the next beat, 2 on the next bar
     std::atomic<int> loopAdjustMode { 0 };      // 0 off, 1 loop in, 2 loop out (jog moves it)
     std::atomic<float> jogTicksPerRev { 1024.0f };
     // stems: VOCAL / INST / DRUMS on (true) or muted (false)
@@ -82,6 +83,7 @@ public:
     std::atomic<double> slipSec { 0.0 }, beatPos { 0.0 };   // beatPos: beats since the grid's 1.1
     std::array<std::atomic<double>, numHotCues> hotSec;
     std::atomic<int> memoryCount { 0 };
+    std::atomic<int> pendingCue { -1 };        // pre-triggered hot cue waiting for its beat
     std::atomic<juce::uint32> loadCounter { 0 }, gridCounter { 0 };
     std::atomic<float> peak { 0.0f };
 
@@ -101,6 +103,8 @@ private:
     double nearestBeat (double frame) const;
     double floorBeat (double frame, double beats) const;
     double beatLen() const;
+    double beatOf (double frame) const;     // fractional grid beat at a track frame (fluid-aware)
+    double frameOf (double beat) const;
     double myPhase() const;
     void setPos (double f);
     double playPos() const;
@@ -129,6 +133,7 @@ private:
     double pos = 0, outPos = 0, cue = 0;
     bool isPlaying = false, cueHeld = false, cueWasPaused = false;
     int hotHeld = -1; bool hotHeldWasPaused = false;
+    int pendingHot = -1; double pendingAt = 0, pendingTarget = 0;
     std::array<double, numHotCues> hot {};
     std::vector<double> memory; int memoryIndex = -1;
     bool isLooping = false; double loopIn = -1, loopOut = -1;

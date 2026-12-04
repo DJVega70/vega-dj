@@ -4,7 +4,7 @@
 #include "Library.h"
 
 /** 16 sampler slots (the DDJ-1000 SAMPLER pads, pages 1 + 2). Click = play, right-click / drop = load. */
-class SamplerView : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
+class SamplerView : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget, private juce::Timer
 {
 public:
     explicit SamplerView (Engine&);
@@ -21,6 +21,14 @@ private:
     Engine& engine;
     std::unique_ptr<juce::FileChooser> chooser;
     int pressed = -1;
+    bool looperMode = false;
+    void timerCallback() override { if (looperMode) repaint(); }
+    void paintLooper (juce::Graphics&);
+    void looperClick (const juce::MouseEvent&);
+    juce::Rectangle<int> labelArea() const { return getLocalBounds().reduced (6, 4).removeFromLeft (70); }
+public:
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void toggleLooper() { looperMode = ! looperMode; repaint(); }
 };
 
 struct SuggestRef { double bpm = 0; int key = -1; int energy = 0; juce::File file; int deck = -1; };

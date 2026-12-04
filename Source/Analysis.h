@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <atomic>
 #include <memory>
@@ -46,8 +48,55 @@ struct Track
     std::atomic<StemAudio*> stems { nullptr };
     std::unique_ptr<StemAudio> stemsOwner;
 
+    // Fluid Beatgrid (live-drummer tracks): beat k of the map sits at firstBeat + beatMap[k] seconds (beatMap[0] = 0).
+    // The map is written once before the track is shown and never changes; turning fluid off falls back to bpm.
+    std::vector<double> beatMap;
+    std::atomic<bool> fluid { false };
+    std::atomic<int> mapShift { 0 };     // map beat that counts as beat 0 (SET 1.1 on a fluid grid)
+
     double lengthSeconds() const { return numFrames / sampleRate; }
+    bool usesMap() const { return fluid.load (std::memory_order_relaxed) && beatMap.size() >= 4 && bpm > 0; }
+    /** Fractional beat number at a time (0 = the grid's 1.1). */
+    double beatAt (double sec) const
+    {
+        if (bpm <= 0) return 0.0;
+        const double t = sec - firstBeat;
+        if (! usesMap()) return t * bpm / 60.0;
+        const auto& m = beatMap;
+        const auto n = m.size();
+        double raw;
+        if (t <= 0) raw = t / (m[1] - m[0]);
+        else if (t >= m[n - 1]) raw = (double) (n - 1) + (t - m[n - 1]) / (m[n - 1] - m[n - 2]);
+        else
+        {
+            const auto k = (size_t) (std::upper_bound (m.begin(), m.end(), t) - m.begin());
+            raw = (double) (k - 1) + (t - m[k - 1]) / (m[k] - m[k - 1]);
+        }
+        return raw - mapShift.load (std::memory_order_relaxed);
+    }
+    /** Time (seconds) of a fractional beat number. */
+    double timeAtBeat (double b) const
+    {
+        if (bpm <= 0) return firstBeat;
+        if (! usesMap()) return firstBeat + b * 60.0 / bpm;
+        const auto& m = beatMap;
+        const auto n = m.size();
+        const double raw = b + mapShift.load (std::memory_order_relaxed);
+        if (raw <= 0) return firstBeat + raw * (m[1] - m[0]);
+        if (raw >= (double) (n - 1)) return firstBeat + m[n - 1] + (raw - (double) (n - 1)) * (m[n - 1] - m[n - 2]);
+        const auto k = (size_t) raw;
+        return firstBeat + m[k] + (raw - (double) k) * (m[k + 1] - m[k]);
+    }
+    /** Tempo at a time (fluid grids drift; constant grids return bpm). */
+    double bpmAt (double sec) const
+    {
+        if (! usesMap()) return bpm;
+        const double b = beatAt (sec);
+        const double len = timeAtBeat (std::floor (b) + 1.0) - timeAtBeat (std::floor (b));
+        return len > 1.0e-3 ? 60.0 / len : bpm;
+    }
     double beatFrames() const { return bpm > 0 ? 60.0 / bpm * sampleRate : 0.0; }
+    double beatFramesAt (double frame) const { const double b = bpmAt (frame / sampleRate); return b > 0 ? 60.0 / b * sampleRate : 0.0; }
 };
 
 namespace analysis
@@ -58,6 +107,8 @@ namespace analysis
     void computeWaveform (Track&);
     /** Finds tempo + grid phase. range: tempos are folded into [minBpm, 2 * minBpm). */
     void detectBeats (Track&, double minBpm = 78.0);
+    /** Fluid Beatgrid analysis for tracks whose tempo drifts (live drummers). On by default. */
+    extern std::atomic<bool> fluidBeatgrids;
     void detectKey (Track&);
     void computeEnergy (Track&);
     /** 8-bar phrase analysis on the beat grid. Needs bpm + firstBeat. Cheap: rerun after a grid edit. */

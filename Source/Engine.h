@@ -1,5 +1,6 @@
 #pragma once
 #include "Deck.h"
+#include "Looper.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -63,6 +64,7 @@ public:
     std::atomic<int> numOutputs { 0 };
 
     std::array<SamplerSlot, 16> sampler;
+    Looper looper;
     bool loadSample (int slot, const juce::File&);
     void releaseRetired();                   // message thread timer
 
@@ -91,7 +93,7 @@ private:
 
     double sampleRate = 48000.0;
     static constexpr int chunk = 512;
-    juce::AudioBuffer<float> deckBuf[4], masterBuf, cueBuf, samplerBuf;
+    juce::AudioBuffer<float> deckBuf[4], masterBuf, cueBuf, samplerBuf, loopSrc;
     fx::BeatFx beatFx;
     juce::dsp::Limiter<float> limiter;
     juce::AudioProcessLoadMeasurer load;

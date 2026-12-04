@@ -386,14 +386,15 @@ juce::Colour Ddj1000::padColour (Engine& e, int deck, int mode, int pad, int pag
         case hotCue:
         {
             const int i = pad + page * 8;
+            if (d.pendingCue.load() == i)   // pre-triggered: blinks until its beat
+                return (juce::Time::getMillisecondCounter() / 120) % 2 == 0 ? Theme::hotCue (i) : Theme::hotCue (i).withAlpha (0.35f);
             return d.hotSec[(size_t) i].load() >= 0 ? Theme::hotCue (i) : juce::Colour();
         }
         case beatLoop:
         {
-            const double len = d.loopOutSec.load() - d.loopInSec.load();
             auto t = d.track();
             const bool active = d.looping.load() && t != nullptr && t->bpm > 0
-                             && std::abs (len - loopSizes[page][pad] * 60.0 / t->bpm) < 0.01;
+                             && std::abs (t->beatAt (d.loopOutSec.load()) - t->beatAt (d.loopInSec.load()) - loopSizes[page][pad]) < 0.01;
             return active ? Theme::green : Theme::green.withAlpha (0.35f);
         }
         case beatJump: return Theme::deck (deck).withAlpha (jumpSizes[pad] < 0 ? 0.55f : 0.9f);

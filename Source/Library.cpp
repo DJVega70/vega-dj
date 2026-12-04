@@ -210,6 +210,11 @@ bool Library::applyCache (Track& t)
     if (o == nullptr || (juce::int64) o->getProperty ("size") != t.file.getSize() || ! o->hasProperty ("bpm")) return false;
     t.bpm = o->getProperty ("bpm");
     t.firstBeat = o->getProperty ("grid");
+    t.beatMap.clear();
+    for (auto& x : juce::StringArray::fromTokens (o->getProperty ("map").toString(), ",", {}))
+        if (x.isNotEmpty()) t.beatMap.push_back (x.getDoubleValue());
+    t.fluid.store ((bool) o->getProperty ("fluid") && t.beatMap.size() >= 4);
+    t.mapShift.store ((int) o->getProperty ("shift"));
     t.key = o->getProperty ("key");
     t.energy = o->getProperty ("energy");
     if (o->getProperty ("title").toString().isNotEmpty()) t.title = o->getProperty ("title").toString();
@@ -229,6 +234,15 @@ void Library::storeAnalysis (const Track& t)
     o->setProperty ("size", t.file.getSize());
     o->setProperty ("bpm", t.bpm);
     o->setProperty ("grid", t.firstBeat);
+    if (! t.beatMap.empty())
+    {
+        juce::String m; m.preallocateBytes (t.beatMap.size() * 9);
+        for (size_t i = 0; i < t.beatMap.size(); ++i) { if (i) m << ","; m << juce::String (t.beatMap[i], 4); }
+        o->setProperty ("map", m);
+    }
+    else o->removeProperty ("map");
+    o->setProperty ("fluid", t.fluid.load());
+    o->setProperty ("shift", t.mapShift.load());
     o->setProperty ("key", t.key);
     if (t.energy > 0) o->setProperty ("energy", t.energy);
     o->setProperty ("dur", t.lengthSeconds());

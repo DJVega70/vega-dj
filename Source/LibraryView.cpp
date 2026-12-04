@@ -2,7 +2,7 @@
 
 
 // =====================================================================  SamplerView
-SamplerView::SamplerView (Engine& e) : engine (e) {}
+SamplerView::SamplerView (Engine& e) : engine (e) { startTimerHz (20); }
 
 juce::Rectangle<int> SamplerView::slotBounds (int i) const
 {
@@ -28,13 +28,17 @@ void SamplerView::paint (juce::Graphics& g)
     g.fillRect (getLocalBounds());
     g.setColour (Theme::line);
     g.drawRect (getLocalBounds());
+    if (looperMode) { paintLooper (g); return; }
     auto lab = getLocalBounds().reduced (8, 4).removeFromLeft (64);
     g.setColour (Theme::purple);
     g.setFont (Theme::ui (11.0f, true));
-    g.drawText ("SAMPLER", lab.removeFromTop (lab.getHeight() / 2), juce::Justification::bottomLeft);
+    const int lh = lab.getHeight() / 3;
+    g.drawText ("SAMPLER", lab.removeFromTop (lh + 2), juce::Justification::bottomLeft);
     g.setColour (Theme::textDim);
     g.setFont (Theme::ui (9.0f));
-    g.drawText ("VOL " + juce::String ((int) (engine.samplerVol.load() * 100)) + "%", lab, juce::Justification::topLeft);
+    g.drawText ("VOL " + juce::String ((int) (engine.samplerVol.load() * 100)) + "%", lab.removeFromTop (lh), juce::Justification::centredLeft);
+    g.setColour (Theme::orange);
+    g.drawText ("LOOPER >", lab, juce::Justification::topLeft);
     for (int i = 0; i < 16; ++i)
     {
         auto& s = engine.sampler[(size_t) i];
@@ -47,6 +51,8 @@ void SamplerView::paint (juce::Graphics& g)
 
 void SamplerView::mouseDown (const juce::MouseEvent& e)
 {
+    if (labelArea().contains (e.getPosition())) { toggleLooper(); return; }
+    if (looperMode) { looperClick (e); return; }
     const int i = slotAt (e.getPosition());
     if (i < 0) return;
     if (e.mods.isPopupMenu() || engine.sampler[(size_t) i].ui == nullptr)
@@ -66,6 +72,73 @@ void SamplerView::mouseDown (const juce::MouseEvent& e)
 }
 
 void SamplerView::mouseUp (const juce::MouseEvent&) { pressed = -1; repaint(); }
+
+// ---- LOOPER page: slots 1-8 = four layers (2 slots each), 9-12 = length 1/2/4/8 bars, 13-14 = source, 15-16 = clear all
+void SamplerView::paintLooper (juce::Graphics& g)
+{
+    auto& lp = engine.looper;
+    auto lab = labelArea().reduced (2, 0);
+    g.setColour (Theme::orange);
+    g.setFont (Theme::ui (11.0f, true));
+    const int lh = lab.getHeight() / 3;
+    g.drawText ("LOOPER", lab.removeFromTop (lh + 2), juce::Justification::bottomLeft);
+    g.setColour (Theme::textDim);
+    g.setFont (Theme::ui (9.0f));
+    g.drawText ("VOL " + juce::String ((int) (lp.volume.load() * 100)) + "%", lab.removeFromTop (lh), juce::Justification::centredLeft);
+    g.setColour (Theme::purple);
+    g.drawText ("SAMPLER >", lab, juce::Justification::topLeft);
+
+    for (int l = 0; l < Looper::numLayers; ++l)
+    {
+        auto r = slotBounds (2 * l).getUnion (slotBounds (2 * l + 1)).toFloat().reduced (1.0f, 2.0f);
+        const int st = lp.state (l);
+        const bool muted = lp.muted (l);
+        const juce::Colour c = st == Looper::recording ? Theme::red : st == Looper::armed ? Theme::orange : muted ? Theme::textDim : Theme::green;
+        juce::String txt = "LAYER " + juce::String (l + 1);
+        if (st == Looper::armed) txt = juce::String (l + 1) + "  WAITING FOR BAR";
+        else if (st == Looper::recording) txt = juce::String (l + 1) + "  REC " + juce::String (lp.bars (l)) + (lp.bars (l) == 1 ? " BAR" : " BARS");
+        else if (st == Looper::playing) txt = juce::String (l + 1) + (muted ? "  MUTED" : "  LOOP " + juce::String (lp.bars (l)) + (lp.bars (l) == 1 ? " BAR" : " BARS"));
+        const bool blink = st == Looper::armed && (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
+        paint::flatKey (g, r, st != Looper::empty && ! blink, false, false, c, txt, 9.5f);
+        if (st == Looper::recording || st == Looper::playing)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.55f));
+            g.fillRect (r.getX() + 3.0f, r.getBottom() - 4.0f, (r.getWidth() - 6.0f) * lp.progress (l), 2.0f);
+        }
+    }
+    static const int lens[] { 1, 2, 4, 8 };
+    for (int k = 0; k < 4; ++k)
+        paint::flatKey (g, slotBounds (8 + k).toFloat().reduced (1.0f, 2.0f), lp.lengthBars.load() == lens[k], false, false, Theme::accent,
+                        juce::String (lens[k]) + (lens[k] == 1 ? " BAR" : " BARS"), 9.5f);
+    static const char* srcNames[] { "SOURCE: MASTER", "SOURCE: CH1", "SOURCE: CH2", "SOURCE: CH3", "SOURCE: CH4" };
+    paint::flatKey (g, slotBounds (12).getUnion (slotBounds (13)).toFloat().reduced (1.0f, 2.0f), false, false, false, Theme::accent,
+                    srcNames[juce::jlimit (0, 4, lp.source.load())], 9.5f);
+    paint::flatKey (g, slotBounds (14).getUnion (slotBounds (15)).toFloat().reduced (1.0f, 2.0f), false, false, false, Theme::red,
+                    lp.running() ? "CLEAR ALL" : "PLAY A DECK TO LOOP", 9.5f);
+}
+
+void SamplerView::looperClick (const juce::MouseEvent& e)
+{
+    auto& lp = engine.looper;
+    const int i = slotAt (e.getPosition());
+    if (i < 0) return;
+    if (i < 8)
+    {
+        if (e.mods.isPopupMenu() || e.mods.isShiftDown()) lp.clear (i / 2);
+        else lp.press (i / 2);
+    }
+    else if (i < 12) { static const int lens[] { 1, 2, 4, 8 }; lp.lengthBars.store (lens[i - 8]); }
+    else if (i < 14) lp.source.store ((lp.source.load() + (e.mods.isPopupMenu() ? 4 : 1)) % 5);
+    else lp.clearAll();
+    repaint();
+}
+
+void SamplerView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    auto& v = looperMode ? engine.looper.volume : engine.samplerVol;
+    v.store (juce::jlimit (0.0f, 1.0f, v.load() + (w.deltaY > 0 ? 0.05f : -0.05f)));
+    repaint();
+}
 
 void SamplerView::filesDropped (const juce::StringArray& files, int x, int y)
 {

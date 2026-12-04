@@ -55,6 +55,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - KEY SHIFT
 - PAD FX 1 / PAD FX 2 (momentary rolls, echoes, trans, reverb, flanger and more)
 
+**Looper, Fluid Beatgrid, Pre-Trigger**
+- **LOOPER** (click "LOOPER >" on the sampler strip): four layers. Pick 1/2/4/8 bars and a source (master or one channel), press a layer: it waits for the next bar, records, then loops in time with the playing deck. Press again to mute, right-click to clear, mouse wheel for volume. The loops follow the master's tempo (like a record, so a big tempo change also changes their pitch).
+- **Fluid Beatgrid**: tracks with a live drummer get a grid that follows the drift instead of a straight line. The deck shows the BPM with a "~" and the current tempo, and SYNC follows it beat by beat. Nudging the grid tempo (SHIFT + jog) turns it back into a constant grid. On by default (Settings > BEAT GRIDS); it applies to tracks analysed from then on.
+- **Pre-Trigger** (Settings > HOT CUES WHILE PLAYING): hot cues pressed during playback can wait for the next beat or bar, then jump with the beat kept. The pad blinks while it waits.
+
 **Library**
 - Playlists and crates: drag tracks (several at once) onto them, or right-click > Add to playlist. Delete removes tracks from a playlist.
 - Album art (embedded in MP3 / FLAC, or cover.jpg / folder.jpg) in the browser and the deck headers.

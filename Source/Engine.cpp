@@ -19,7 +19,8 @@ void Engine::NullDriver::run()
         {
             engine.sampleRate = 48000.0;
             for (auto& b : engine.deckBuf) b.setSize (2, chunk);
-            engine.masterBuf.setSize (2, chunk); engine.cueBuf.setSize (2, chunk); engine.samplerBuf.setSize (2, chunk);
+            engine.masterBuf.setSize (2, chunk); engine.cueBuf.setSize (2, chunk); engine.samplerBuf.setSize (2, chunk); engine.loopSrc.setSize (2, chunk);
+            engine.looper.prepare (48000.0);
             for (auto& d : engine.decks) d->prepare (48000.0, chunk);
             for (auto& c : engine.channels) { c.eq.prepare (48000.0); c.colorFx.prepare (48000.0); }
             engine.beatFx.prepare (48000.0, chunk);
@@ -88,6 +89,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     masterBuf.setSize (2, chunk);
     cueBuf.setSize (2, chunk);
     samplerBuf.setSize (2, chunk);
+    loopSrc.setSize (2, chunk);
+    looper.prepare (sampleRate);
     for (auto& d : decks) d->prepare (sampleRate, chunk);
     for (auto& c : channels) { c.eq.prepare (sampleRate); c.colorFx.prepare (sampleRate); }
     beatFx.prepare (sampleRate, chunk);
@@ -228,7 +231,8 @@ void Engine::toggleSync (int d)
 
 void Engine::processChunk (int n)
 {
-    masterBuf.clear(); cueBuf.clear(); samplerBuf.clear();
+    masterBuf.clear(); cueBuf.clear(); samplerBuf.clear(); loopSrc.clear();
+    const int loopSource = looper.source.load();
     auto* mL = masterBuf.getWritePointer (0); auto* mR = masterBuf.getWritePointer (1);
     auto* cL = cueBuf.getWritePointer (0);    auto* cR = cueBuf.getWritePointer (1);
 
@@ -299,6 +303,7 @@ void Engine::processChunk (int n)
         ch.peak.store (juce::jmax (pk, ch.peak.load() * 0.92f));
         deck.peak.store (ch.peak.load());
 
+        if (loopSource == d + 1) { loopSrc.copyFrom (0, 0, L, n); loopSrc.copyFrom (1, 0, R, n); }
         juce::FloatVectorOperations::add (mL, L, n);
         juce::FloatVectorOperations::add (mR, R, n);
     }
@@ -342,6 +347,10 @@ void Engine::processChunk (int n)
         juce::FloatVectorOperations::add (mL, sL, n);
         juce::FloatVectorOperations::add (mR, sR, n);
     }
+
+    // LOOPER: records the chosen source, plays back into the master bus (so master FX + limiter apply)
+    if (loopSource == 0) { loopSrc.copyFrom (0, 0, mL, n); loopSrc.copyFrom (1, 0, mR, n); }
+    looper.process (loopSrc.getReadPointer (0), loopSrc.getReadPointer (1), mL, mR, n, ref.valid ? ref.bpm : 0.0, ref.phraseBeat);
 
     // master: BEAT FX on MASTER is done by the DDJ-1000 hardware when it is connected
     if (bfCh == 4 && ! hardwareMasterFx.load())

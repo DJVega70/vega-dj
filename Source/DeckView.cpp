@@ -135,14 +135,13 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
     // beat grid
     if (t->bpm > 0)
     {
-        const double beat = 60.0 / t->bpm;
-        const double first = t->firstBeat;
+        const double beat = 60.0 / t->bpmAt (pos);
         const double tStart = pos - span * 0.5, tEnd = pos + span * 0.5;
-        long k0 = (long) std::floor ((tStart - first) / beat), k1 = (long) std::ceil ((tEnd - first) / beat);
+        long k0 = (long) std::floor (t->beatAt (tStart)), k1 = (long) std::ceil (t->beatAt (tEnd));
         if (secPerPx * 4 < beat)
             for (long k = k0; k <= k1; ++k)
             {
-                const float x = xFor (first + k * beat);
+                const float x = xFor (t->timeAtBeat ((double) k));
                 const bool bar = (k % 4) == 0, phrase = (k % 64) == 0;
                 g.setColour (phrase ? Theme::red.withAlpha (0.8f) : (bar ? juce::Colours::white.withAlpha (0.55f) : juce::Colours::white.withAlpha (0.18f)));
                 g.fillRect (x, (float) r.getY(), bar ? 1.5f : 1.0f, bar ? (float) h : h * 0.18f);
@@ -209,7 +208,7 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
     // phrase / beat counter (top left)
     if (t->bpm > 0)
     {
-        const double beats = (pos - t->firstBeat) / (60.0 / t->bpm);
+        const double beats = t->beatAt (pos);
         const long b = (long) std::floor (beats);
         const long bar = b >= 0 ? b / 4 + 1 : 0;
         const int inBar = b >= 0 ? (int) (b % 4) + 1 : 0;
@@ -218,7 +217,7 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
         juce::String next;
         int barsTo = 8 - (int) (((b >= 0 ? b : 0) % 32) / 4);
         for (const auto& ph : t->phrases)
-            if (ph.start > pos + 0.05) { barsTo = (int) std::ceil ((ph.start - pos) / (240.0 / t->bpm) - 0.01); next = Phrase::name (ph.kind); break; }
+            if (ph.start > pos + 0.05) { barsTo = (int) std::ceil ((t->beatAt (ph.start) - beats) / 4.0 - 0.01); next = Phrase::name (ph.kind); break; }
         g.drawText (juce::String (bar) + "." + juce::String (inBar) + "   " + juce::String (barsTo) + (next.isNotEmpty() ? " BARS TO " + next : " BARS TO PHRASE"),
                     r.withTrimmedLeft (6).removeFromTop (16), juce::Justification::centredLeft);
     }
@@ -608,7 +607,7 @@ void DeckView::paint (juce::Graphics& g)
         const int key = deck.effectiveKey();
         g.setFont (Theme::mono (compact ? 10.5f : 12.0f));
         g.setColour (Theme::text);
-        g.drawText (juce::String (t->bpm, 2), bk.removeFromLeft (bk.getWidth() * 55 / 100), juce::Justification::centredRight);
+        g.drawText ((t->usesMap() ? "~" : "") + juce::String (t->usesMap() ? t->bpmAt (pos) : t->bpm, 2), bk.removeFromLeft (bk.getWidth() * 55 / 100), juce::Justification::centredRight);
         g.setColour (keyColour (key));
         g.setFont (Theme::ui (compact ? 11.0f : 12.5f, true));
         g.drawText (analysis::keyName (key) + (deck.keyShift.load() != 0 ? "*" : ""), bk.withTrimmedLeft (6), juce::Justification::centredLeft);

@@ -104,29 +104,27 @@ void Deck::drainCommands()
 }
 
 // ---------------------------------------------------------------- beat helpers
-double Deck::beatLen() const { return cur != nullptr ? cur->beatFrames() : 0.0; }
+double Deck::beatLen() const { return cur != nullptr ? cur->beatFramesAt (playPos()) : 0.0; }
+double Deck::beatOf (double frame) const { return cur->beatAt (frame / cur->sampleRate); }
+double Deck::frameOf (double beat) const { return cur->timeAtBeat (beat) * cur->sampleRate; }
 
 double Deck::nearestBeat (double f) const
 {
-    const double bl = beatLen();
-    if (bl <= 0) return f;
-    const double origin = cur->firstBeat * cur->sampleRate;
-    return origin + std::round ((f - origin) / bl) * bl;
+    if (cur == nullptr || cur->bpm <= 0) return f;
+    return frameOf (std::round (beatOf (f)));
 }
 
 double Deck::floorBeat (double f, double beats) const
 {
-    const double bl = beatLen() * juce::jmin (1.0, beats);
-    if (bl <= 0) return f;
-    const double origin = cur->firstBeat * cur->sampleRate;
-    return origin + std::floor ((f - origin) / bl + 1.0e-6) * bl;
+    if (cur == nullptr || cur->bpm <= 0) return f;
+    const double b = juce::jmin (1.0, beats);
+    return frameOf (std::floor (beatOf (f) / b + 1.0e-6) * b);
 }
 
 double Deck::myPhase() const
 {
-    const double bl = beatLen();
-    if (bl <= 0) return 0.0;
-    const double x = (playPos() - cur->firstBeat * cur->sampleRate) / bl;
+    if (cur == nullptr || cur->bpm <= 0) return 0.0;
+    const double x = beatOf (playPos());
     return x - std::floor (x);
 }
 
@@ -141,12 +139,11 @@ void Deck::setPos (double f)
 
 void Deck::startAutoLoop (double beats)
 {
-    const double bl = beatLen();
-    if (bl <= 0) return;
+    if (cur == nullptr || cur->bpm <= 0) return;
     const double here = playPos();
     const double start = quantize.load() ? floorBeat (here, beats) : here;
     loopIn = start;
-    loopOut = start + bl * beats;
+    loopOut = frameOf (beatOf (start) + beats);
     isLooping = true;
 }
 
@@ -198,6 +195,16 @@ void Deck::execute (const Command& c)
             else
             {
                 double target = hot[(size_t) i];
+                const int pt = preTrigger.load();
+                if (pt > 0 && isPlaying && cur->bpm > 0)
+                {
+                    // PRE-TRIGGER: wait for the next beat / bar, then jump with the phase kept
+                    const double unit = pt == 2 ? 4.0 : 1.0;
+                    pendingAt = frameOf ((std::floor (beatOf (here) / unit + 1.0e-6) + 1.0) * unit);
+                    pendingTarget = nearestBeat (target);
+                    pendingHot = i;
+                    break;
+                }
                 if (q && isPlaying && beatLen() > 0)
                     target += here - nearestBeat (here);          // keep the beat phase
                 if (isLooping && (target < loopIn || target >= loopOut)) isLooping = false;
@@ -232,7 +239,7 @@ void Deck::execute (const Command& c)
             }
             else if (loopIn >= 0 && here > loopIn + 16)
             {
-                loopOut = q && beatLen() > 0 ? loopIn + juce::jmax (1.0, std::round ((here - loopIn) / beatLen())) * beatLen() : here;
+                loopOut = q && beatLen() > 0 ? frameOf (beatOf (loopIn) + juce::jmax (1.0, std::round (beatOf (here) - beatOf (loopIn)))) : here;
                 isLooping = true;
             }
             break;
@@ -244,7 +251,7 @@ void Deck::execute (const Command& c)
             if (loopIn >= 0 && loopOut > loopIn) { isLooping = true; setPos (loopIn); }
             break;
         case Cmd::autoLoop:
-            if (isLooping && std::abs ((loopOut - loopIn) - beatLen() * c.d) < 2.0) isLooping = false;   // same size again = exit
+            if (isLooping && cur->bpm > 0 && std::abs ((beatOf (loopOut) - beatOf (loopIn)) - c.d) < 0.01) isLooping = false;   // same size again = exit
             else startAutoLoop (c.d);
             break;
         case Cmd::loopHalve: if (isLooping) execute ({ Cmd::loopIn, 0, 0 }); break;
@@ -253,7 +260,7 @@ void Deck::execute (const Command& c)
 
         case Cmd::beatJump:
         {
-            const double jump = beatLen() > 0 ? beatLen() * c.d : c.d * sr * 0.5;
+            const double jump = cur->bpm > 0 ? frameOf (beatOf (here) + c.d) - here : c.d * sr * 0.5;
             if (isLooping) { loopIn += jump; loopOut += jump; }
             setPos (here + jump);
             break;
@@ -292,13 +299,24 @@ void Deck::execute (const Command& c)
         }
         case Cmd::syncSnap: break;   // handled through the sync flag in render
         case Cmd::gridBpm:
-            if (cur->bpm > 0) cur->bpm = juce::jlimit (40.0, 250.0, cur->bpm + c.d * 0.01);
+            if (cur->usesMap()) { cur->firstBeat = cur->timeAtBeat (0.0); cur->fluid.store (false); }   // editing the tempo makes the grid constant
+            else if (cur->bpm > 0) cur->bpm = juce::jlimit (40.0, 250.0, cur->bpm + c.d * 0.01);
             gridCounter.fetch_add (1);
             break;
         case Cmd::gridSlide: cur->firstBeat += c.d * 0.001; gridCounter.fetch_add (1); break;
         case Cmd::gridDownbeat:
         {
             // make the playhead (e.g. the cue on the first kick) bar 1, beat 1: the grid keeps its tempo and moves so a downbeat lands here
+            if (cur->usesMap())
+            {
+                // fluid grid: the nearest map beat moves onto the playhead and becomes a downbeat
+                const int shift = cur->mapShift.load();
+                const auto k = (int) std::lround (beatOf (here)) + shift;
+                cur->firstBeat += here / sr - cur->timeAtBeat ((double) (k - shift));
+                cur->mapShift.store (((k % 4) + 4) % 4);
+                gridCounter.fetch_add (1);
+                break;
+            }
             const double bl = beatLen();
             if (bl <= 0) break;
             const double bar = bl * 4.0;
@@ -344,7 +362,7 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
             memory.clear();
             if (cur != nullptr)
             {
-                cue = cur->firstBeat * cur->sampleRate;
+                cue = juce::jmax (0.0, cur->timeAtBeat (0.0) * cur->sampleRate);
                 pos = cue;
                 for (int i = 0; i < numHotCues && i < (int) cur->hotCues.size(); ++i)
                     hot[(size_t) i] = cur->hotCues[(size_t) i] >= 0 ? cur->hotCues[(size_t) i] * cur->sampleRate : -1.0;
@@ -357,6 +375,19 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     }
 
     drainCommands();
+    if (pendingHot >= 0)
+    {
+        if (! isPlaying || cur == nullptr) pendingHot = -1;
+        else if (playPos() >= pendingAt)
+        {
+            const double over = playPos() - pendingAt;
+            if (over > 0.5 * beatLen()) { pendingHot = -1; goto pendingDone; }   // moved away (seek / jump): drop it
+            if (isLooping && (pendingTarget < loopIn || pendingTarget >= loopOut)) isLooping = false;
+            setPos (pendingTarget + over);
+            pendingHot = -1;
+        }
+    }
+pendingDone:
 
     if (cur == nullptr || cur->numFrames < 2)
     {
@@ -386,7 +417,8 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     const bool following = sync.load() && ref.valid && cur->bpm > 0 && ! syncMaster.load();
     if (following)
     {
-        double r = ref.bpm / cur->bpm;
+        double r = ref.bpm / cur->bpmAt (playPos() / sr);
+        if (! std::isfinite (r) || r <= 0.01 || r > 100.0) r = 1.0;
         while (r > 1.5) r *= 0.5;
         while (r < 0.67) r *= 2.0;
         tempoRatio = r;
@@ -404,17 +436,16 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     // PHRASE SYNC: when a synced deck starts, land it at the same place in its 8-bar phrase as the master
     if (isPlaying && ! wasPlaying && following && ref.phraseSync && beatLen() > 0 && ! cueHeld && hotHeld < 0)
     {
-        const double origin = cur->firstBeat * sr;
-        const double myBeats = (playPos() - origin) / beatLen();
+        const double myBeats = beatOf (playPos());
         const double phraseStart = std::floor (myBeats / 32.0) * 32.0;
         double best = -1, bestDist = 1e9;
         for (double k : { -32.0, 0.0, 32.0 })
         {
             const double cand = phraseStart + k + ref.phraseBeat;
-            if (cand < 0 || origin + cand * beatLen() >= cur->numFrames - sr) continue;
+            if (cand < 0 || frameOf (cand) >= cur->numFrames - sr) continue;
             if (std::abs (cand - myBeats) < bestDist) { bestDist = std::abs (cand - myBeats); best = cand; }
         }
-        if (best >= 0) setPos (origin + best * beatLen());
+        if (best >= 0) setPos (frameOf (best));
     }
     wasPlaying = isPlaying;
     wasSyncing = following;
@@ -473,13 +504,13 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
         if (rbActive) { pos = outPos; rbActive = false; }   // continue from what was actually heard
         if (curFxStem >= 0) { std::fill (sendL.begin(), sendL.begin() + n, 0.0f); std::fill (sendR.begin(), sendR.begin() + n, 0.0f); }
         renderResample (L, R, n, r * sr / deviceRate);
-        if (curFxStem >= 0) applyStemFx (L, R, n, cur->bpm * r);
+        if (curFxStem >= 0) applyStemFx (L, R, n, cur->bpmAt (pos / sr) * r);
     }
     lastRate = r;
 
     // ---- pad FX
     padFx.process (L, R, n, (fx::BeatType) padFxType.load(), fx::beatFraction (padFxBeats.load()), padFxLevel.load(), padFxOn.load(),
-                   cur->bpm * tempoRatio);
+                   cur->bpmAt (playPos() / cur->sampleRate) * tempoRatio);
 
     publish();
 }
@@ -557,7 +588,7 @@ bool Deck::readFrames (float* l, float* r, int n)
     const auto* dr = cur->audio.getReadPointer (1);
     const auto len = cur->numFrames;
     // Neural Mix FX runs here, in track time, so beat-synced effects stay on the beat through the stretcher
-    const double fxBpm = cur->bpm * deviceRate / cur->sampleRate;
+    const double fxBpm = cur->bpmAt (pos / cur->sampleRate) * deviceRate / cur->sampleRate;
     if (curFxStem >= 0) { std::fill (sendL.begin(), sendL.begin() + n, 0.0f); std::fill (sendR.begin(), sendR.begin() + n, 0.0f); }
     for (int i = 0; i < n; ++i)
     {
@@ -651,6 +682,7 @@ void Deck::publish()
     slipSec.store (slipPos / sr);
     for (int i = 0; i < numHotCues; ++i) hotSec[(size_t) i].store (hot[(size_t) i] >= 0 ? hot[(size_t) i] / sr : -1.0);
     memoryCount.store ((int) memory.size());
+    pendingCue.store (pendingHot);
     if (memoryDirty)
     {
         const juce::SpinLock::ScopedTryLockType sl (memLock);
@@ -663,9 +695,9 @@ void Deck::publish()
     }
     const double tr = cur != nullptr ? (sync.load() && wasSyncing ? baseRate : 1.0 + tempo.load() * rangeFor (tempoRange.load())) : 1.0;
     rate.store (tr);
-    effBpm.store (cur != nullptr ? cur->bpm * tr : 0.0);
+    effBpm.store (cur != nullptr ? cur->bpmAt (playPos() / sr) * tr : 0.0);
     phase.store (cur != nullptr ? myPhase() : 0.0);
-    beatPos.store (cur != nullptr && beatLen() > 0 ? (playPos() - cur->firstBeat * cur->sampleRate) / beatLen() : 0.0);
+    beatPos.store (cur != nullptr && cur->bpm > 0 ? beatOf (playPos()) : 0.0);
     ended.store (cur != nullptr && pos >= cur->numFrames - 2);
     stemsReady.store (cur != nullptr && cur->stems.load (std::memory_order_acquire) != nullptr);
 }

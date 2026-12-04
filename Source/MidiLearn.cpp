@@ -72,6 +72,8 @@ const std::vector<MidiLearn::Action>& MidiLearn::actions()
         a.push_back ({ "app.automix", "Automix on / off" });
         a.push_back ({ "app.phraseSync", "Phrase sync on / off" });
         a.push_back ({ "app.record", "Record on / off" });
+        for (int l = 1; l <= 4; ++l) a.push_back ({ "app.looper" + juce::String (l), "Looper layer " + juce::String (l) + " (record / mute)" });
+        a.push_back ({ "app.looperClear", "Looper clear all" });
         return a;
     }();
     return list;

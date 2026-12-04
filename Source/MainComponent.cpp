@@ -34,7 +34,18 @@ namespace
             curve.addItem ("Sharp  (scratch cut)", 1); curve.addItem ("Smooth  (constant power)", 2); curve.addItem ("Slow  (linear)", 3);
             curve.setSelectedId (engine.xfCurve.load() + 1, juce::dontSendNotification);
             curve.onChange = [this] { engine.xfCurve.store (curve.getSelectedId() - 1); props.setValue ("xfCurve", engine.xfCurve.load()); };
-            for (auto* cb : { &routing, &jog, &curve }) addAndMakeVisible (*cb);
+            trigger.addItem ("Instantly", 1); trigger.addItem ("On the next beat", 2); trigger.addItem ("On the next bar", 3);
+            trigger.setSelectedId (engine.decks[0]->preTrigger.load() + 1, juce::dontSendNotification);
+            trigger.onChange = [this]
+            {
+                for (auto& d : engine.decks) d->preTrigger.store (trigger.getSelectedId() - 1);
+                props.setValue ("preTrigger", trigger.getSelectedId() - 1);
+            };
+            fluidToggle.setButtonText ("Fluid beatgrids for live-drummer tracks");
+            fluidToggle.setToggleState (analysis::fluidBeatgrids.load(), juce::dontSendNotification);
+            fluidToggle.onClick = [this] { analysis::fluidBeatgrids.store (fluidToggle.getToggleState()); props.setValue ("fluidGrids", fluidToggle.getToggleState()); };
+            addAndMakeVisible (fluidToggle);
+            for (auto* cb : { &routing, &jog, &curve, &trigger }) addAndMakeVisible (*cb);
 
             autoStemsToggle.setButtonText ("Prepare stems automatically when a track is loaded");
             autoStemsToggle.setToggleState (autoStems, juce::dontSendNotification);
@@ -75,6 +86,12 @@ namespace
             jog.setBounds (jogCard.reduced (14, 0).withTop (jogCard.getY() + titleH + 4).withHeight (28));
             curve.setBounds (curveCard.reduced (14, 0).withTop (curveCard.getY() + titleH + 4).withHeight (28));
             y = jogCard.getBottom() + cardGap;
+
+            trigCard = { pad, y, half, titleH + 62 };
+            gridCard = { pad + half + cardGap, y, half, titleH + 62 };
+            trigger.setBounds (trigCard.reduced (14, 0).withTop (trigCard.getY() + titleH + 4).withHeight (28));
+            fluidToggle.setBounds (gridCard.reduced (10, 0).withTop (gridCard.getY() + titleH + 2).withHeight (26));
+            y = trigCard.getBottom() + cardGap;
 
             stemsCard = { pad, y, w - 2 * pad, titleH + 64 };
             autoStemsToggle.setBounds (stemsCard.getX() + 10, stemsCard.getY() + titleH + 2, 420, 24);
@@ -118,6 +135,11 @@ namespace
             card (g, routingCard, "OUTPUT ROUTING");
             card (g, jogCard, "JOG WHEEL RESOLUTION");
             card (g, curveCard, "CROSSFADER CURVE");
+            card (g, trigCard, "HOT CUES WHILE PLAYING (PRE-TRIGGER)");
+            card (g, gridCard, "BEAT GRIDS");
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (10.5f));
+            g.drawText ("Applies to tracks analysed from now on", gridCard.getX() + 14, gridCard.getBottom() - 26, gridCard.getWidth() - 28, 18, juce::Justification::centredLeft, true);
             card (g, stemsCard, "STEMS");
             g.setColour (Theme::textDim);
             g.setFont (Theme::ui (10.5f));
@@ -167,7 +189,9 @@ namespace
         juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard, stemsCard;
         StemManager& stems;
         bool& autoStems;
-        juce::ToggleButton autoStemsToggle;
+        juce::ToggleButton autoStemsToggle, fluidToggle;
+        juce::ComboBox trigger;
+        juce::Rectangle<int> trigCard, gridCard;
         juce::TextButton midiLearnButton;
         std::function<void()> openLearn;
         juce::TextButton clearStems;
@@ -196,6 +220,8 @@ MainComponent::MainComponent()
 
     stems.addChangeListener (this);
     autoStems = p->getBoolValue ("autoStems", true);
+    analysis::fluidBeatgrids.store (p->getBoolValue ("fluidGrids", true));
+    for (auto& d : engine.decks) d->preTrigger.store (p->getIntValue ("preTrigger", 0));
     library.analyseFormats = &engine.formats;
     if (! library.isScanning()) library.analyseAll (engine.formats);
     addAndMakeVisible (waves);
@@ -435,6 +461,8 @@ void MainComponent::appAction (const juce::String& a, float v)
     else if (a == "app.automix") automix.setEnabled (! automix.isEnabled());
     else if (a == "app.phraseSync") engine.phraseSync.store (! engine.phraseSync.load());
     else if (a == "app.record") toggleRecording();
+    else if (a.startsWith ("app.looper") && a != "app.looperClear") engine.looper.press (a.getTrailingIntValue() - 1);
+    else if (a == "app.looperClear") engine.looper.clearAll();
     else if (a == "app.fusion")
     {
         engine.xfFusion.store (! engine.xfFusion.load());

@@ -88,6 +88,8 @@ namespace
     }
 }
 
+std::atomic<bool> fluidBeatgrids { true };
+
 void detectBeats (Track& t, double minBpm)
 {
     // onset envelope from two bands (kick region + full band), log energy flux
@@ -195,6 +197,67 @@ void detectBeats (Track& t, double minBpm)
     t.bpm = refined;
     t.firstBeat = juce::jmax (0.0, bestPhase / fps);
     if (t.firstBeat > 60.0 / refined - 0.03) t.firstBeat = juce::jmax (0.0, t.firstBeat - 60.0 / refined);
+
+    // ---- Fluid Beatgrid: follow the beat through the track. A live drummer drifts; a programmed track doesn't.
+    t.beatMap.clear();
+    t.fluid.store (false);
+    t.mapShift.store (0);
+    if (! fluidBeatgrids.load()) return;
+    {
+        std::vector<double> beats;          // onset frames
+        double per = period;
+        double x = t.firstBeat * fps;
+        auto local = [&] (double c) { double s = 0; for (int j = 0; j < 4; ++j) s += interp (onset, c + j * per) * (1.0 - 0.15 * j); return s; };
+        while (x < frames - 4 * per)
+        {
+            const double win = 0.08 * per;
+            double bestC = x, bestS = -1;
+            for (double c = x - win; c <= x + win; c += 0.25)
+            {
+                const double d = (c - x) / win;
+                const double sc = local (c) * (1.0 - 0.35 * d * d);   // prefer the prediction
+                if (sc > bestS) { bestS = sc; bestC = c; }
+            }
+            const double expect = local (x);
+            const double c = bestS > 1.15 * expect + 1.0e-6 ? bestC : x;   // weak evidence: keep the prediction
+            if (! beats.empty())
+                per = juce::jlimit (period * 0.85, period * 1.15, 0.8 * per + 0.2 * (c - beats.back()));
+            beats.push_back (c);
+            x = c + per;
+        }
+        const auto n = beats.size();
+        if (n >= 64)
+        {
+            // straight-line fit = constant tempo; residual says how much the tempo really moves
+            double sk = 0, sb = 0, skk = 0, skb = 0;
+            for (size_t k = 0; k < n; ++k) { sk += (double) k; sb += beats[k]; skk += (double) k * k; skb += (double) k * beats[k]; }
+            const double slope = (n * skb - sk * sb) / (n * skk - sk * sk), icpt = (sb - slope * sk) / n;
+            // smooth the tracked beats (kills per-hit jitter, keeps drift)
+            std::vector<double> sm (n);
+            for (size_t k = 0; k < n; ++k)
+            {
+                const size_t a0 = k >= 4 ? k - 4 : 0, a1 = juce::jmin (n - 1, k + 4);
+                double accR = 0;
+                for (size_t j = a0; j <= a1; ++j) accR += beats[j] - (icpt + slope * (double) j);
+                sm[k] = icpt + slope * (double) k + accR / (double) (a1 - a0 + 1);
+            }
+            double worst = 0, rms = 0;
+            for (size_t k = 0; k < n; ++k)
+            {
+                const double r = (sm[k] - (icpt + slope * (double) k)) / fps;
+                worst = juce::jmax (worst, std::abs (r)); rms += r * r;
+            }
+            rms = std::sqrt (rms / (double) n);
+            if (worst > 0.035 && rms > 0.012)
+            {
+                t.beatMap.reserve (n);
+                for (size_t k = 0; k < n; ++k) t.beatMap.push_back ((sm[k] - sm[0]) / fps);
+                t.firstBeat = sm[0] / fps;
+                t.bpm = std::round (60.0 * fps / slope * 100.0) / 100.0;   // average tempo for display / suggestions
+                t.fluid.store (true);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- key
@@ -294,13 +357,13 @@ std::vector<Phrase> detectPhrases (const Track& t)
 {
     std::vector<Phrase> out;
     if (t.bpm <= 0 || t.numFrames <= 0) return out;
-    const double beat = 60.0 / t.bpm;
-    const double block = beat * 32.0;                       // 8 bars
     const double len = t.lengthSeconds();
-    const double first = std::fmod (t.firstBeat, block);   // first phrase line at/after 0
+    // phrase lines every 32 beats on the (possibly fluid) grid, first one at/after 0
+    double k = std::ceil (t.beatAt (0.0) / 32.0 - 1.0e-6) * 32.0;
+    const double first = t.timeAtBeat (k);
     std::vector<double> starts;
     if (first > 0.5) starts.push_back (0.0);
-    for (double s0 = first; s0 < len - 1.0; s0 += block) starts.push_back (s0);
+    for (double s0 = first; s0 < len - 1.0; k += 32.0, s0 = t.timeAtBeat (k)) starts.push_back (s0);
     if (starts.size() < 2) return out;
 
     // per block: full-band RMS and low-band (kick / bass) RMS

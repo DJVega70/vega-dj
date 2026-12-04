@@ -64,9 +64,10 @@ double AutoMixer::transitionStart (const Track& t) const
     for (auto it = t.phrases.rbegin(); it != t.phrases.rend(); ++it)
         if (it->kind == Phrase::outro && it->end - it->start >= 8 * bar - 0.1 && it->end - it->start <= 48 * bar)
             return it->start;
+    juce::ignoreUnused (phrase);
     const double target = len - 16.0 * bar;
-    const double k = std::floor ((target - t.firstBeat) / phrase);
-    return juce::jmax (0.0, t.firstBeat + k * phrase);
+    const double k = std::floor (t.beatAt (target) / 32.0) * 32.0;
+    return juce::jmax (0.0, t.timeAtBeat (k));
 }
 
 double AutoMixer::transitionLength (const Track& o, const Track& i) const
@@ -133,7 +134,7 @@ void AutoMixer::timerCallback()
             engine.channels[(size_t) in].fader.store (0.0f);
             engine.channels[(size_t) in].low.store (0.0f);
             engine.setSyncMaster (out);
-            I.post (Deck::Cmd::seekSeconds, 0, it->firstBeat);
+            I.post (Deck::Cmd::seekSeconds, 0, juce::jmax (0.0, it->timeAtBeat (0.0)));
             I.sync.store (it->bpm > 0 && ot->bpm > 0);
             I.post (Deck::Cmd::play);
             mixStartWall = now;

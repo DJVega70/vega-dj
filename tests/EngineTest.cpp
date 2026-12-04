@@ -3,6 +3,7 @@
 #include "../Source/Deck.h"
 #include "../Source/Stems.h"
 #include "../Source/Engine.h"
+#include "../Source/Looper.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -42,6 +43,56 @@ static juce::File makeTestTrack (double bpm, double offset, double seconds)
         b.setSample (1, i, x);
     }
     auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj_test.wav");
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 2, 16, {}, 0));
+    os.release();
+    w->writeFromAudioSampleBuffer (b, 0, n);
+    return f;
+}
+
+/** Live-drummer style track: tempo drifts from bpm0 to bpm1 with a slow wobble. Returns the true beat times. */
+static juce::File makeDriftTrack (double bpm0, double bpm1, double seconds, std::vector<double>& beatTimes)
+{
+    const double sr = 44100.0;
+    const int n = (int) (sr * seconds);
+    beatTimes.clear();
+    for (double tt = 0.41; tt < seconds - 0.2;)
+    {
+        beatTimes.push_back (tt);
+        const double frac = tt / seconds;
+        const double bpm = bpm0 + (bpm1 - bpm0) * frac + 1.5 * std::sin (tt * 0.21);
+        tt += 60.0 / bpm;
+    }
+    juce::AudioBuffer<float> b (2, n);
+    b.clear();
+    juce::Random rng (7);
+    for (size_t k = 0; k < beatTimes.size(); ++k)
+    {
+        const auto i0 = (int) (beatTimes[k] * sr);
+        for (int i = 0; i < (int) (0.15 * sr) && i0 + i < n; ++i)
+        {
+            const double tb = i / sr;
+            const float x = (float) (std::sin (2.0 * juce::MathConstants<double>::pi * (55.0 + 120.0 * std::exp (-tb * 40.0)) * tb) * std::exp (-tb * 18.0)) * 0.8f;
+            b.addSample (0, i0 + i, x); b.addSample (1, i0 + i, x);
+        }
+        if (k + 1 < beatTimes.size())
+        {
+            const auto h0 = (int) (0.5 * (beatTimes[k] + beatTimes[k + 1]) * sr);
+            for (int i = 0; i < (int) (0.03 * sr) && h0 + i < n; ++i)
+            {
+                const float x = (rng.nextFloat() * 2.0f - 1.0f) * 0.25f * (float) std::exp (-(i / sr) * 120.0);
+                b.addSample (0, h0 + i, x); b.addSample (1, h0 + i, x);
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        const float pad = (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr) * 0.05f;
+        b.addSample (0, i, pad); b.addSample (1, i, pad);
+    }
+    auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj_drift.wav");
     f.deleteFile();
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
@@ -209,6 +260,145 @@ int main (int argc, char** argv)
     std::cout << "        master " << master.effBpm.load() << "  follower " << follower.effBpm.load() << "  phase diff " << dp << std::endl;
     check (std::abs (master.effBpm.load() - follower.effBpm.load()) < 0.3, "tempo matched");
     check (dp < 0.03, "beats phase-locked");
+
+    std::cout << "Fluid Beatgrid" << std::endl;
+    {
+        check (! t->usesMap(), "programmed track keeps a constant grid");
+        std::vector<double> truth;
+        auto df = makeDriftTrack (114.0, 126.0, 90.0, truth);
+        auto ft = analysis::decode (df, fm);
+        analysis::detectBeats (*ft);
+        std::cout << "        avg bpm " << ft->bpm << "  map beats " << ft->beatMap.size() << std::endl;
+        check (ft->usesMap(), "drifting live track gets a fluid grid");
+        int good = 0, total = 0; double worst = 0;
+        for (size_t k = 2; k + 4 < truth.size(); ++k)
+        {
+            const double g = ft->timeAtBeat (std::round (ft->beatAt (truth[k])));
+            const double err = std::abs (g - truth[k]);
+            worst = juce::jmax (worst, err); ++total; if (err < 0.015) ++good;
+        }
+        check (good >= total * 95 / 100, "fluid grid lines on the beats (" + juce::String (good) + "/" + juce::String (total) + " within 15 ms, worst "
+                                         + juce::String (worst * 1000.0, 1) + " ms)");
+        // the same track with a constant grid drifts off
+        ft->fluid.store (false);
+        int goodConst = 0;
+        for (size_t k = 2; k + 4 < truth.size(); ++k)
+            if (std::abs (ft->timeAtBeat (std::round (ft->beatAt (truth[k]))) - truth[k]) < 0.015) ++goodConst;
+        std::cout << "        a constant grid would fit " << goodConst << "/" << total << std::endl;
+        ft->fluid.store (true);
+        check (std::abs (ft->bpmAt (truth[10]) - 115.0) < 3.0 && std::abs (ft->bpmAt (truth[truth.size() - 10]) - 125.5) < 3.0, "local tempo follows the drift");
+
+        // SYNC to a fluid track: the follower stays on the beat all the way through
+        Deck m (0), fl (1);
+        m.prepare (48000.0, 512); fl.prepare (48000.0, 512);
+        m.load (ft); fl.load (t);
+        renderSeconds (m, 0.01, none); renderSeconds (fl, 0.01, none);
+        m.post (Deck::Cmd::playToggle);
+        fl.sync.store (true);
+        fl.post (Deck::Cmd::playToggle);
+        std::vector<float> L (512), R (512);
+        double worstPh = 0;
+        for (int b = 0; b < (int) (50.0 * 48000 / 512); ++b)
+        {
+            SyncRef ref { true, m.effBpm.load(), m.phase.load() };
+            m.render (L.data(), R.data(), 512, none);
+            fl.render (L.data(), R.data(), 512, ref);
+            if (b > 200)
+            {
+                double dph = std::abs (m.phase.load() - fl.phase.load());
+                worstPh = juce::jmax (worstPh, juce::jmin (dph, 1.0 - dph));
+            }
+        }
+        std::cout << "        master now " << m.effBpm.load() << " BPM, follower " << fl.effBpm.load() << std::endl;
+        check (worstPh < 0.05, "SYNC follows a fluid master (worst phase error " + juce::String (worstPh, 3) + " beat)");
+        // SET 1.1 on a fluid grid
+        fl.sync.store (false);
+        m.post (Deck::Cmd::pause);
+        m.post (Deck::Cmd::seekSeconds, 0, truth[41] + 0.004);
+        m.post (Deck::Cmd::gridDownbeat);
+        renderSeconds (m, 0.02, none);
+        const double bAt = ft->beatAt (truth[41]);
+        check (std::abs (bAt - std::round (bAt / 4.0) * 4.0) < 0.05, "SET 1.1 on a fluid grid makes that beat a downbeat");
+    }
+
+    std::cout << "Pre-Trigger" << std::endl;
+    {
+        Deck pd (2);
+        pd.prepare (48000.0, 512);
+        auto tp = analysis::decode (file, fm);
+        tp->bpm = t->bpm; tp->firstBeat = t->firstBeat;
+        pd.load (tp);
+        std::vector<float> L (512), R (512);
+        auto blocks = [&] (int k) { for (int b = 0; b < k; ++b) pd.render (L.data(), R.data(), 512, none); };
+        blocks (2);
+        pd.post (Deck::Cmd::seekSeconds, 0, tp->timeAtBeat (8.0));
+        pd.post (Deck::Cmd::hotDown, 1); pd.post (Deck::Cmd::hotUp, 1);
+        blocks (2);
+        pd.post (Deck::Cmd::pause);
+        pd.post (Deck::Cmd::seekSeconds, 0, tp->timeAtBeat (20.3));
+        blocks (2);
+        pd.preTrigger.store (1);
+        pd.post (Deck::Cmd::play);
+        blocks (4);
+        const double bp0 = pd.beatPos.load();
+        pd.post (Deck::Cmd::hotDown, 1); pd.post (Deck::Cmd::hotUp, 1);
+        blocks (1);
+        check (pd.beatPos.load() > 20.0 && pd.pendingCue.load() == 1, "pre-triggered hot cue waits (beat " + juce::String (pd.beatPos.load(), 2) + ")");
+        const int nb = 40;
+        blocks (nb - 1);
+        const double unjumped = bp0 + nb * 512.0 / 48000.0 * tp->bpm / 60.0;
+        const double expect = unjumped - (std::floor (bp0) + 1.0 - 8.0);
+        check (pd.pendingCue.load() < 0 && std::abs (pd.beatPos.load() - expect) < 0.03,
+               "fires on the next beat with the phase kept (beat " + juce::String (pd.beatPos.load(), 3) + ", expected " + juce::String (expect, 3) + ")");
+    }
+
+    std::cout << "Looper" << std::endl;
+    {
+        Looper lp;
+        const double sr = 48000.0;
+        lp.prepare (sr);
+        lp.lengthBars.store (2);
+        lp.volume.store (1.0f);
+        const int n = 480;                       // 0.01 s blocks
+        std::vector<float> sl (n), sr2 (n), ol (n), orr (n);
+        juce::int64 g = 0;                       // global sample = master time at 120 BPM, beat 0 at sample 0
+        auto run = [&] (int blocks)
+        {
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (int i = 0; i < n; ++i) { sl[(size_t) i] = sr2[(size_t) i] = (float) ((g + i) % 1000000) / 1.0e6f; ol[(size_t) i] = orr[(size_t) i] = 0.0f; }
+                const double beat = g / sr * 2.0;
+                lp.process (sl.data(), sr2.data(), ol.data(), orr.data(), n, 120.0, std::fmod (beat, 32.0));
+                g += n;
+            }
+        };
+        run (75);                                 // master at beat 1.5
+        lp.press (0);
+        run (1);
+        check (lp.state (0) == Looper::armed, "layer arms and waits for the next bar");
+        run (126);                                // beat 4.0 (2 s) -> recording
+        check (lp.state (0) == Looper::recording, "recording starts on the bar");
+        run (400);                                // 8 beats = 4 s later
+        check (lp.state (0) == Looper::playing && lp.bars (0) == 2, "2 bars recorded, now looping");
+        run (300);
+        // playback at master time t plays what was recorded at the same place in the loop: t - 4 s * k
+        double worst = 0;
+        const juce::int64 g0 = g;
+        run (1);
+        for (int i = 0; i < n; ++i)
+        {
+            const juce::int64 t = g0 + i;
+            juce::int64 rec = 96000 + ((t - 96000) % 192000);     // recording window: beat 4-12 = samples 96000 .. 288000
+            worst = juce::jmax (worst, (double) std::abs (ol[(size_t) i] - (float) (rec % 1000000) / 1.0e6f));
+        }
+        check (worst < 2.0e-3, "loop plays back in time with the master bars (err " + juce::String (worst, 5) + ")");
+        lp.press (0);                             // mute
+        run (100);
+        float pk = 0; for (auto x : ol) pk = juce::jmax (pk, std::abs (x));
+        check (lp.muted (0) && pk < 1.0e-3f, "press again mutes the layer");
+        lp.clear (0); run (1);
+        check (lp.state (0) == Looper::empty, "clear");
+    }
 
     std::cout << "Phrases" << std::endl;
     {
