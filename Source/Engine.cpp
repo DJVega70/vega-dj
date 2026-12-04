@@ -158,6 +158,17 @@ std::pair<float, float> Engine::xfGains() const
     return { g (x), g (1.0f - x) };
 }
 
+float Engine::fusionGain (int stem, float d)
+{
+    auto smooth = [] (float a, float b, float x) { const float t = juce::jlimit (0.0f, 1.0f, (x - a) / (b - a)); return t * t * (3.0f - 2.0f * t); };
+    switch (stem)
+    {
+        case 0:  return 1.0f - smooth (0.08f, 0.50f, d);   // vocals leave first, gone by the centre (no vocal clash)
+        case 2:  return 1.0f - smooth (0.40f, 0.62f, d);   // drums + bass swap around the centre
+        default: return 1.0f - smooth (0.25f, 0.92f, d);   // instrumental blends across the whole throw
+    }
+}
+
 SyncRef Engine::makeSyncRef()
 {
     int m = -1;
@@ -237,6 +248,23 @@ void Engine::processChunk (int n)
         auto& ch = channels[(size_t) d];
         auto* L = deckBuf[d].getWritePointer (0);
         auto* R = deckBuf[d].getWritePointer (1);
+
+        // Crossfader Fusion (decks with stems, assigned to A or B)
+        const int xa = ch.xf.load();
+        const bool fused = xfFusion.load() && xa != 1 && deck.stemsReady.load();
+        {
+            const float x = crossfader.load();
+            const float away = xa == 0 ? x : 1.0f - x;
+            for (int k = 0; k < 3; ++k) deck.stemMul[(size_t) k].store (fused ? fusionGain (k, away) : 1.0f);
+        }
+        // Neural Mix FX: BEAT FX on one stem of this deck
+        const bool stemFx = bfCh == d && beatStem.load() >= 0 && deck.stemsReady.load();
+        deck.fxStem.store (stemFx ? beatStem.load() : -1);
+        if (stemFx)
+        {
+            deck.fxStemType.store ((int) bfType); deck.fxStemBeats.store (bfBeats);
+            deck.fxStemLevel.store (bfLevel); deck.fxStemOn.store (bfOn);
+        }
         deck.render (L, R, n, ref);
         if (! ch.usbSource.load()) { juce::FloatVectorOperations::clear (L, n); juce::FloatVectorOperations::clear (R, n); }
 
@@ -260,12 +288,11 @@ void Engine::processChunk (int n)
         // fader (slightly log taper) + crossfader
         const float f = ch.fader.load();
         float g = f * f * (3.0f - 2.0f * f);
-        const int xa = ch.xf.load();
-        if (xa == 0) g *= gA; else if (xa == 2) g *= gB;
+        if (! fused) { if (xa == 0) g *= gA; else if (xa == 2) g *= gB; }
         juce::FloatVectorOperations::multiply (L, g, n);
         juce::FloatVectorOperations::multiply (R, g, n);
 
-        if (bfCh == d) beatFx.process (L, R, n, bfType, bfBeats, bfLevel, bfOn, deckBpm);
+        if (bfCh == d) beatFx.process (L, R, n, bfType, bfBeats, bfLevel, bfOn && ! stemFx, deckBpm);
 
         float pk = 0;
         for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (L[i]), std::abs (R[i]));

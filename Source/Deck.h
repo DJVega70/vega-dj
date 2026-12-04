@@ -60,6 +60,13 @@ public:
     // stems: VOCAL / INST / DRUMS on (true) or muted (false)
     std::array<std::atomic<bool>, 3> stemOn { true, true, true };
     enum Stem { vocal = 0, inst, drums };
+    // Crossfader Fusion: per-stem gain set by the mixer each block (1 = untouched)
+    std::array<std::atomic<float>, 3> stemMul { 1.0f, 1.0f, 1.0f };
+    // Neural Mix FX: BEAT FX on one stem only (-1 = off). Set by the mixer each block.
+    std::atomic<int> fxStem { -1 }, fxStemType { 1 };
+    std::atomic<double> fxStemBeats { 1.0 };
+    std::atomic<float> fxStemLevel { 0.5f };
+    std::atomic<bool> fxStemOn { false };
 
     // pad FX (deck-local beat FX, momentary)
     std::atomic<bool> padFxOn { false };
@@ -70,6 +77,7 @@ public:
 
     // ---------- state (published by the audio thread)
     std::atomic<double> posSec { 0.0 }, cueSec { 0.0 }, loopInSec { -1.0 }, loopOutSec { -1.0 }, rate { 1.0 }, effBpm { 0.0 }, phase { 0.0 };
+    std::atomic<bool> stemsReady { false };
     std::atomic<bool> playing { false }, looping { false }, reversing { false }, slipExcursion { false }, ended { false };
     std::atomic<double> slipSec { 0.0 }, beatPos { 0.0 };   // beatPos: beats since the grid's 1.1
     std::array<std::atomic<double>, numHotCues> hotSec;
@@ -132,7 +140,11 @@ private:
     double baseRate = 1.0;
     bool memoryDirty = true;
     float stemGain[3] { 1.0f, 1.0f, 1.0f }, stemTarget[3] { 1.0f, 1.0f, 1.0f };
-    inline void mixStems (double p, float& l, float& r);
+    inline void mixStems (double p, float& l, float& r, int i);
+    void applyStemFx (float* l, float* r, int n, double bpm);
+    fx::BeatFx stemFx;
+    std::vector<float> sendL, sendR;
+    int curFxStem = -1;
     bool keyboardHeld = false;
 
     // time-stretch

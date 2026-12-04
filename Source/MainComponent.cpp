@@ -270,10 +270,15 @@ MainComponent::MainComponent()
     mixerKey.onDown = [this] { showMixer = ! showMixer; props.getUserSettings()->setValue ("showMixer2", showMixer); resized(); };
     libraryBig.isOn = [this] { return bigLibrary && ! detached; };
     libraryBig.onDown = [this] { bigLibrary = ! bigLibrary; resized(); };
-    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
+    fusionKey.isOn = [this] { return engine.xfFusion.load(); };
+    fusionKey.onDown = [this] { appAction ("app.fusion", 1.0f); };
+    fxStemKey.isOn = [this] { return engine.beatStem.load() >= 0; };
+    fxStemKey.onDown = [this] { appAction ("app.fxStem", 1.0f); };
+    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey, &fusionKey, &fxStemKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
     engine.phraseSync.store (p->getBoolValue ("phraseSync", false));
+    engine.xfFusion.store (p->getBoolValue ("xfFusion", false));
     setDeckCount (p->getIntValue ("decks", 2));
     if (p->getBoolValue ("browserDetached", false))
         juce::MessageManager::callAsync ([this] { setDetached (true); });
@@ -430,6 +435,19 @@ void MainComponent::appAction (const juce::String& a, float v)
     else if (a == "app.automix") automix.setEnabled (! automix.isEnabled());
     else if (a == "app.phraseSync") engine.phraseSync.store (! engine.phraseSync.load());
     else if (a == "app.record") toggleRecording();
+    else if (a == "app.fusion")
+    {
+        engine.xfFusion.store (! engine.xfFusion.load());
+        props.getUserSettings()->setValue ("xfFusion", engine.xfFusion.load());
+    }
+    else if (a == "app.fxStem")
+    {
+        const int s = engine.beatStem.load() + 1;
+        engine.beatStem.store (s > 2 ? -1 : s);
+    }
+    static const char* names[] { "FX: WHOLE", "FX: VOCAL", "FX: INST", "FX: DRUMS" };
+    fxStemKey.text = names[juce::jlimit (0, 3, engine.beatStem.load() + 1)];
+    fusionKey.repaint(); fxStemKey.repaint();
 }
 
 void MainComponent::openMidiLearn()
@@ -696,7 +714,9 @@ void MainComponent::resized()
         fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
         twoDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (12);
         phraseKey.setBounds (t.removeFromRight (90)); t.removeFromRight (4);
-        automixKey.setBounds (t.removeFromRight (70));
+        automixKey.setBounds (t.removeFromRight (70)); t.removeFromRight (4);
+        fxStemKey.setBounds (t.removeFromRight (76)); t.removeFromRight (4);
+        fusionKey.setBounds (t.removeFromRight (74));
     }
     const bool libHere = ! detached;
     const bool big = bigLibrary && libHere;
@@ -762,7 +782,7 @@ void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int>
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::bg);
-    auto t = topBar.reduced (12, 0).withRight (automixKey.getX() - 12);
+    auto t = topBar.reduced (12, 0).withRight (fusionKey.getX() - 12);
     g.setColour (Theme::panel);
     g.fillRect (topBar);
     g.setColour (Theme::line);
@@ -816,13 +836,16 @@ void MainComponent::paint (juce::Graphics& g)
     {
         static const char* chNames[] { "CH1", "CH2", "CH3", "CH4", "MASTER", "MIC", "SAMPLER" };
         static const char* colorNames[] { "FILTER", "D-ECHO", "PITCH", "NOISE" };
+        static const char* stemNames[] { "VOCAL", "INST", "DRUMS" };
         auto fxArea = t.removeFromRight (juce::jmin (380, t.getWidth())).reduced (0, 7);
         g.setColour (Theme::panel2);
         g.fillRoundedRectangle (fxArea.toFloat(), 3.0f);
         g.setFont (Theme::ui (11.0f, true));
         g.setColour (engine.beatOn.load() ? Theme::red : Theme::textDim);
         g.drawText ("BEAT FX  " + juce::String (fx::beatTypeName ((fx::BeatType) engine.beatType.load())) + "  " + fx::beatFractionName (engine.beatFrac.load())
-                    + "  > " + chNames[juce::jlimit (0, 6, engine.beatChannel.load())] + (engine.beatOn.load() ? "  ON" : ""),
+                    + "  > " + chNames[juce::jlimit (0, 6, engine.beatChannel.load())]
+                    + (engine.beatStem.load() >= 0 && engine.beatChannel.load() < 4 ? juce::String (" ") + stemNames[engine.beatStem.load()] : juce::String())
+                    + (engine.beatOn.load() ? "  ON" : ""),
                     fxArea.reduced (8, 0), juce::Justification::centredLeft);
         g.setColour (Theme::accent);
         g.drawText ("COLOR " + juce::String (colorNames[juce::jlimit (0, 3, engine.colorType.load())]), fxArea.reduced (8, 0), juce::Justification::centredRight);

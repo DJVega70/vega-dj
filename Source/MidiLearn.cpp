@@ -59,6 +59,8 @@ const std::vector<MidiLearn::Action>& MidiLearn::actions()
         a.push_back ({ "mix.headMix", "Headphones mix", true });
         a.push_back ({ "mix.samplerVol", "Sampler volume", true });
         a.push_back ({ "fx.on", "Beat FX on / off" });
+        a.push_back ({ "app.fxStem", "Beat FX target stem (whole / vocal / inst / drums)" });
+        a.push_back ({ "app.fusion", "Crossfader Fusion on / off" });
         a.push_back ({ "fx.next", "Beat FX next effect" });
         a.push_back ({ "fx.beatDown", "Beat FX beat <" });
         a.push_back ({ "fx.beatUp", "Beat FX beat >" });

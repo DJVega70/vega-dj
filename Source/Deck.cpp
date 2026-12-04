@@ -49,6 +49,8 @@ void Deck::prepare (double sr, int mb)
     feed.setSize (2, 16384);
     discardBuf.setSize (2, 16384);
     padFx.prepare (sr, mb);
+    stemFx.prepare (sr, 16384);
+    sendL.assign (16384, 0.0f); sendR.assign (16384, 0.0f);
     rbActive = false;
 }
 
@@ -452,7 +454,11 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     wasExcursion = excursion;
 
     // ---- stems
-    for (int k = 0; k < 3; ++k) stemTarget[k] = stemOn[(size_t) k].load() ? 1.0f : 0.0f;
+    for (int k = 0; k < 3; ++k) stemTarget[k] = (stemOn[(size_t) k].load() ? 1.0f : 0.0f) * juce::jlimit (0.0f, 1.0f, stemMul[(size_t) k].load());
+    {
+        const int want = cur->stems.load (std::memory_order_acquire) != nullptr ? fxStem.load() : -1;
+        if (want != curFxStem) { stemFx.reset(); curFxStem = want; }
+    }
 
     // ---- render
     const int shift = keyShift.load();
@@ -465,7 +471,9 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     else
     {
         if (rbActive) { pos = outPos; rbActive = false; }   // continue from what was actually heard
+        if (curFxStem >= 0) { std::fill (sendL.begin(), sendL.begin() + n, 0.0f); std::fill (sendR.begin(), sendR.begin() + n, 0.0f); }
         renderResample (L, R, n, r * sr / deviceRate);
+        if (curFxStem >= 0) applyStemFx (L, R, n, cur->bpm * r);
     }
     lastRate = r;
 
@@ -476,11 +484,11 @@ void Deck::render (float* L, float* R, int n, const SyncRef& ref)
     publish();
 }
 
-void Deck::mixStems (double p, float& l, float& r)
+void Deck::mixStems (double p, float& l, float& r, int si)
 {
     for (int k = 0; k < 3; ++k) stemGain[k] += (stemTarget[k] - stemGain[k]) * 0.003f;
     const float gV = stemGain[vocal], gI = stemGain[inst], gD = stemGain[drums];
-    if (std::abs (gV - 1.0f) + std::abs (gI - 1.0f) + std::abs (gD - 1.0f) < 1.0e-4f) return;
+    if (curFxStem < 0 && std::abs (gV - 1.0f) + std::abs (gI - 1.0f) + std::abs (gD - 1.0f) < 1.0e-4f) return;
     auto* st = cur->stems.load (std::memory_order_acquire);
     if (st == nullptr) return;
     const auto i = (juce::int64) p;
@@ -489,8 +497,26 @@ void Deck::mixStems (double p, float& l, float& r)
     constexpr float k16 = 1.0f / 32768.0f;
     auto rd = [&] (const std::vector<int16_t>& v, int ch) { return (v[(size_t) (2 * i + ch)] + f * (v[(size_t) (2 * i + 2 + ch)] - v[(size_t) (2 * i + ch)])) * k16; };
     const float vl = rd (st->vocals, 0), vr = rd (st->vocals, 1), dl = rd (st->drums, 0), dr = rd (st->drums, 1);
+    if (curFxStem >= 0 && si >= 0 && si < (int) sendL.size())
+    {
+        // the part of the output that belongs to the FX stem
+        if (curFxStem == vocal)      { sendL[(size_t) si] = gV * vl; sendR[(size_t) si] = gV * vr; }
+        else if (curFxStem == drums) { sendL[(size_t) si] = gD * dl; sendR[(size_t) si] = gD * dr; }
+        else                         { sendL[(size_t) si] = gI * (l - vl - dl); sendR[(size_t) si] = gI * (r - vr - dr); }
+    }
     l = gI * l + (gV - gI) * vl + (gD - gI) * dl;
     r = gI * r + (gV - gI) * vr + (gD - gI) * dr;
+}
+
+void Deck::applyStemFx (float* l, float* r, int n, double bpm)
+{
+    // out = (out - stem) + fx(stem)
+    float* sl = sendL.data(); float* sr = sendR.data();
+    juce::FloatVectorOperations::subtract (l, sl, n);
+    juce::FloatVectorOperations::subtract (r, sr, n);
+    stemFx.process (sl, sr, n, (fx::BeatType) fxStemType.load(), fxStemBeats.load(), fxStemLevel.load(), fxStemOn.load(), bpm);
+    juce::FloatVectorOperations::add (l, sl, n);
+    juce::FloatVectorOperations::add (r, sr, n);
 }
 
 void Deck::renderResample (float* L, float* R, int n, double step)
@@ -510,7 +536,7 @@ void Deck::renderResample (float* L, float* R, int n, double step)
         {
             L[i] = hermite (dl, len, pos);
             R[i] = hermite (dr, len, pos);
-            mixStems (pos, L[i], R[i]);
+            mixStems (pos, L[i], R[i], i);
         }
         else L[i] = R[i] = 0.0f;
         pos += step;
@@ -530,17 +556,26 @@ bool Deck::readFrames (float* l, float* r, int n)
     const auto* dl = cur->audio.getReadPointer (0);
     const auto* dr = cur->audio.getReadPointer (1);
     const auto len = cur->numFrames;
+    // Neural Mix FX runs here, in track time, so beat-synced effects stay on the beat through the stretcher
+    const double fxBpm = cur->bpm * deviceRate / cur->sampleRate;
+    if (curFxStem >= 0) { std::fill (sendL.begin(), sendL.begin() + n, 0.0f); std::fill (sendR.begin(), sendR.begin() + n, 0.0f); }
     for (int i = 0; i < n; ++i)
     {
         if (isLooping && loopOut > loopIn && pos >= loopOut) pos -= loopOut - loopIn;
         const auto idx = (juce::int64) pos;
-        if (idx >= len - 1) { std::fill (l + i, l + n, 0.0f); std::fill (r + i, r + n, 0.0f); return false; }
+        if (idx >= len - 1)
+        {
+            std::fill (l + i, l + n, 0.0f); std::fill (r + i, r + n, 0.0f);
+            if (curFxStem >= 0) applyStemFx (l, r, n, fxBpm);
+            return false;
+        }
         const float f = (float) (pos - (double) idx);
         l[i] = dl[idx] + f * (dl[idx + 1] - dl[idx]);
         r[i] = dr[idx] + f * (dr[idx + 1] - dr[idx]);
-        mixStems (pos, l[i], r[i]);
+        mixStems (pos, l[i], r[i], i);
         pos += 1.0;
     }
+    if (curFxStem >= 0) applyStemFx (l, r, n, fxBpm);
     return true;
 }
 
@@ -632,6 +667,7 @@ void Deck::publish()
     phase.store (cur != nullptr ? myPhase() : 0.0);
     beatPos.store (cur != nullptr && beatLen() > 0 ? (playPos() - cur->firstBeat * cur->sampleRate) / beatLen() : 0.0);
     ended.store (cur != nullptr && pos >= cur->numFrames - 2);
+    stemsReady.store (cur != nullptr && cur->stems.load (std::memory_order_acquire) != nullptr);
 }
 
 int Deck::effectiveKey() const

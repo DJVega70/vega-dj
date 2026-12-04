@@ -49,6 +49,10 @@ public:
     std::atomic<int> beatType { 1 }, beatFrac { 5 }, beatChannel { 4 };   // channel: 0-3 CH1-4, 4 MASTER, 5 MIC, 6 SAMPLER
     std::atomic<float> beatLevel { 0.5f };
     std::atomic<bool> beatOn { false };
+    std::atomic<int> beatStem { -1 };       // Neural Mix FX: -1 whole channel, 0 VOCAL, 1 INST, 2 DRUMS (when the target is a deck)
+    std::atomic<bool> xfFusion { false };   // Crossfader Fusion: the crossfader swaps stems instead of volume
+    /** Crossfader Fusion stem gain. d: 0 = crossfader fully on this deck's side, 1 = fully on the other side. */
+    static float fusionGain (int stem, float d);
     std::atomic<bool> hardwareMasterFx { false };   // DDJ-1000 connected: it runs BEAT FX on MASTER itself
 
     // output routing

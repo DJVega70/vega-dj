@@ -52,7 +52,7 @@ private:
     LibraryView libraryView { library, engine };
     SamplerView samplerView { engine };
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
-            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green };
+            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green }, fusionKey { "XF FUSION", Theme::green }, fxStemKey { "FX: WHOLE", Theme::accent };
     juce::ThreadPool pool { 2 };
     juce::VBlankAttachment vblank;
     int deckCount = 2;

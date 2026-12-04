@@ -28,6 +28,9 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Tracks are prepared automatically when loaded (turn off in Settings), or right-click tracks > Prepare stems to do a whole crate before a gig.
 - The model (84 MB) downloads once, the first time; it's shared with VEGA FL49.
 
+- **XF FUSION** (top bar): the crossfader mixes stems instead of volume. Moving across, the outgoing vocal leaves first, the drums and bass swap around the centre and the instrumental blends over the whole throw, so two vocals never clash. Decks without stems ready crossfade normally.
+- **FX: WHOLE / VOCAL / INST / DRUMS** (top bar): when BEAT FX is on a channel, it can hit just one stem of that deck, e.g. an echo on the vocal only. Beat-synced effects stay on the beat through key lock.
+
 **Phrases**
 - Every track is split into 8-bar phrases on its beat grid and labelled INTRO / UP / DOWN / CHORUS / OUTRO. They show as a coloured bar under the overview and a band along each waveform, and the counter says how many bars until the next one ("6 BARS TO DOWN").
 - PHRASE SYNC (top bar): when you start a synced deck, it jumps to the same place in its 8-bar phrase as the master, so phrases change together.

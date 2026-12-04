@@ -2,6 +2,7 @@
 // tempo, loops, sync, and every effect. Exit code 0 = pass.
 #include "../Source/Deck.h"
 #include "../Source/Stems.h"
+#include "../Source/Engine.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -269,7 +270,7 @@ int main (int argc, char** argv)
     std::cout << "Stems" << std::endl;
     {
         const double sr = 44100.0;
-        const juce::int64 n = (juce::int64) (sr * 4);
+        const juce::int64 n = (juce::int64) (sr * 16);
         auto ts = std::make_shared<Track>();
         ts->sampleRate = sr; ts->numFrames = n; ts->bpm = 120; ts->firstBeat = 0;
         ts->audio.setSize (2, (int) n);
@@ -319,6 +320,76 @@ int main (int argc, char** argv)
         for (int b = 0; b < 40; ++b) sd.render (L.data(), R.data(), 512, none);
         float pk = 0; for (auto x : L) pk = juce::jmax (pk, std::abs (x));
         check (pk > 0.1f && pk < 0.4f, "instrumental only through key lock");
+
+        // ---- Crossfader Fusion
+        sd.keylock.store (false);
+        for (auto& o : sd.stemOn) o.store (true);
+        for (float away : { 0.3f, 0.5f, 0.7f })
+        {
+            const float gV = Engine::fusionGain (0, away), gI = Engine::fusionGain (1, away), gD = Engine::fusionGain (2, away);
+            for (int k = 0; k < 3; ++k) sd.stemMul[(size_t) k].store (Engine::fusionGain (k, away));
+            for (int b = 0; b < 60; ++b) sd.render (L.data(), R.data(), 512, none);
+            e = measure ([&] (juce::int64 i) { return gV * V (i) + gI * I (i) + gD * D (i); });
+            check (e < 0.003, "FUSION at " + juce::String (away, 1) + ": vocal " + juce::String (gV, 2) + " inst " + juce::String (gI, 2)
+                              + " drums " + juce::String (gD, 2) + " (" + juce::String (e, 5) + ")");
+        }
+        check (Engine::fusionGain (0, 0.5f) < 0.01f && Engine::fusionGain (0, 0.0f) > 0.99f, "FUSION: vocals hand over at the centre, never clash");
+        check (Engine::fusionGain (0, 1.0f) + Engine::fusionGain (1, 1.0f) + Engine::fusionGain (2, 1.0f) < 0.001f, "FUSION: full throw silences the deck");
+        for (auto& m : sd.stemMul) m.store (1.0f);
+        for (int b = 0; b < 60; ++b) sd.render (L.data(), R.data(), 512, none);
+
+        // ---- Neural Mix FX: echo on the vocal only.
+        // Superposition check: deck(full) must equal deck(drums + inst only) + deck(vocal only) with the same FX.
+        {
+            auto make = [&] (bool withV, bool withDI)
+            {
+                auto t = std::make_shared<Track>();
+                t->sampleRate = sr; t->numFrames = n; t->bpm = 120; t->firstBeat = 0;
+                t->audio.setSize (2, (int) n);
+                auto s2 = std::make_unique<StemAudio>();
+                s2->frames = n; s2->vocals.assign ((size_t) n * 2, 0); s2->drums.assign ((size_t) n * 2, 0);
+                for (juce::int64 i = 0; i < n; ++i)
+                {
+                    const auto v = withV ? (int16_t) std::lround (V (i) * 32767.0f) : (int16_t) 0;
+                    const auto d = withDI ? (int16_t) std::lround (D (i) * 32767.0f) : (int16_t) 0;
+                    s2->vocals[(size_t) (2 * i)] = s2->vocals[(size_t) (2 * i + 1)] = v;
+                    s2->drums[(size_t) (2 * i)] = s2->drums[(size_t) (2 * i + 1)] = d;
+                    const float x = v / 32768.0f + d / 32768.0f + (withDI ? I (i) : 0.0f);
+                    t->audio.setSample (0, (int) i, x); t->audio.setSample (1, (int) i, x);
+                }
+                t->stemsOwner = std::move (s2);
+                t->stems.store (t->stemsOwner.get());
+                return t;
+            };
+            std::array<std::unique_ptr<Deck>, 3> dk;
+            std::array<std::shared_ptr<Track>, 3> tr { make (true, true), make (false, true), make (true, false) };
+            for (int k = 0; k < 3; ++k)
+            {
+                dk[(size_t) k] = std::make_unique<Deck> (k);
+                auto& d = *dk[(size_t) k];
+                d.prepare (sr, 512); d.keylock.store (false); d.load (tr[(size_t) k]);
+                d.fxStem.store (Deck::vocal); d.fxStemType.store ((int) fx::BeatType::echo);
+                d.fxStemBeats.store (0.25); d.fxStemLevel.store (1.0f); d.fxStemOn.store (true);
+                d.render (L.data(), R.data(), 512, none);
+                d.post (Deck::Cmd::play);
+            }
+            std::array<std::vector<float>, 3> out;
+            for (auto& o : out) o.assign (512, 0.0f);
+            double worst = 0, fxDiff = 0;
+            for (int b = 0; b < 80; ++b)
+            {
+                const auto t0 = (juce::int64) std::llround (dk[0]->posSec.load() * sr);
+                for (int k = 0; k < 3; ++k) { dk[(size_t) k]->render (out[(size_t) k].data(), R.data(), 512, none); }
+                if (b < 20) continue;
+                for (int i = 0; i < 512; ++i)
+                {
+                    worst = juce::jmax (worst, (double) std::abs (out[0][(size_t) i] - out[1][(size_t) i] - out[2][(size_t) i]));
+                    fxDiff = juce::jmax (fxDiff, (double) std::abs (out[2][(size_t) i] - V (t0 + i)));
+                }
+            }
+            check (fxDiff > 0.02, "stem FX changes the vocal (" + juce::String (fxDiff, 3) + ")");
+            check (worst < 0.002, "stem FX leaves drums + inst untouched (" + juce::String (worst, 5) + ")");
+        }
     }
 
     std::cout << "Stem cache" << std::endl;
