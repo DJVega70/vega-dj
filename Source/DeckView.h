@@ -25,7 +25,7 @@ public:
     void itemDropped (const SourceDetails& s) override
     {
         setDropLane (-1);
-        const juce::File f (s.description.toString());
+        const juce::File f (s.description.toString().upToFirstOccurrenceOf ("\n", false, false));
         if (f.existsAsFile() && onLoadFile) onLoadFile (laneDecks[(size_t) laneAt (s.localPosition.y)], f);
     }
     void setDropLane (int l) { if (l != dropLane) { dropLane = l; repaint(); } }
@@ -61,6 +61,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
 
     std::function<void (int deck, const juce::File&)> onLoadFile;
+    std::function<juce::Image (const juce::File&, int)> artFor;
     std::atomic<bool> loading { false };
     juce::String notice;
 

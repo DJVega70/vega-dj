@@ -1,15 +1,5 @@
 #include "LibraryView.h"
 
-namespace
-{
-    enum Cols { colTitle = 1, colArtist, colBpm, colKey, colTime };
-    juce::Colour keyColour (int key)
-    {
-        if (key < 0) return Theme::textDim;
-        const int num = analysis::camelot (key).getIntValue();
-        return juce::Colour::fromHSV (std::fmod ((num - 1) / 12.0f + 0.55f, 1.0f), 0.65f, 0.95f, 1.0f);
-    }
-}
 
 // =====================================================================  SamplerView
 SamplerView::SamplerView (Engine& e) : engine (e) {}
@@ -87,23 +77,33 @@ void SamplerView::filesDropped (const juce::StringArray& files, int x, int y)
 void SamplerView::itemDropped (const SourceDetails& s)
 {
     const int i = slotAt (s.localPosition.toInt());
-    const juce::File f (s.description.toString());
+    const juce::File f (s.description.toString().upToFirstOccurrenceOf ("\n", false, false));
     if (i >= 0 && f.existsAsFile()) engine.loadSample (i, f);
     repaint();
 }
 
 // =====================================================================  LibraryView
+namespace
+{
+    enum LCols { colArt = 1, colTitle, colArtist, colBpm, colKey, colEnergy, colRating, colTime, colMatch };
+}
+
 LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
 {
     auto& h = table.getHeader();
+    h.addColumn ("", colArt, 24, 24, 24, juce::TableHeaderComponent::notResizableOrSortable);
     h.addColumn ("TITLE", colTitle, 320, 80, 2000, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("ARTIST", colArtist, 220, 60, 1000, juce::TableHeaderComponent::defaultFlags);
-    h.addColumn ("BPM", colBpm, 70, 50, 100, juce::TableHeaderComponent::defaultFlags);
-    h.addColumn ("KEY", colKey, 60, 40, 100, juce::TableHeaderComponent::defaultFlags);
-    h.addColumn ("TIME", colTime, 70, 50, 100, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("BPM", colBpm, 64, 44, 100, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("KEY", colKey, 52, 40, 100, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("ENERGY", colEnergy, 62, 44, 100, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("RATING", colRating, 80, 60, 120, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("TIME", colTime, 56, 44, 100, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("MATCH", colMatch, 230, 80, 600, juce::TableHeaderComponent::notSortable);
+    h.setColumnVisible (colMatch, false);
     h.setStretchToFitActive (true);
-    table.setRowHeight (21);
-    table.setMultipleSelectionEnabled (false);
+    table.setRowHeight (22);
+    table.setMultipleSelectionEnabled (true);
     table.setColour (juce::ListBox::backgroundColourId, Theme::bg);
     addAndMakeVisible (table);
 
@@ -111,8 +111,9 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
     sources.setColour (juce::ListBox::backgroundColourId, Theme::panel);
     addAndMakeVisible (sources);
 
-    search.setTextToShowWhenEmpty ("Search title, artist, BPM, key...", Theme::textFaint);
+    search.setTextToShowWhenEmpty ("Search title, artist, BPM, key...   (Ctrl+F)", Theme::textFaint);
     search.onTextChange = [this] { rebuild(); };
+    search.onEscapeKey = [this] { search.clear(); rebuild(); unfocusAllComponents(); };
     search.setFont (Theme::ui (13.0f));
     addAndMakeVisible (search);
 
@@ -120,49 +121,125 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
     addAndMakeVisible (analyseButton);
 
     library.addChangeListener (this);
+    buildSources();
     rebuild();
+    startTimer (1500);
 }
 
 LibraryView::~LibraryView() { library.removeChangeListener (this); }
 
 void LibraryView::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    sources.updateContent();
+    buildSources();
     rebuild();
 }
 
-int LibraryView::sourcesCount() const { return 2 + library.folders.size() + 1; }
+void LibraryView::timerCallback()
+{
+    if (current.type != SourceType::suggested || ! suggestRef) return;
+    const auto r = suggestRef();
+    if (r.file != lastRef.file || std::abs (r.bpm - lastRef.bpm) > 0.5 || r.key != lastRef.key) rebuild();
+}
+
+void LibraryView::buildSources()
+{
+    sourceItems.clear();
+    sourceItems.push_back ({ SourceType::all, 0, "Collection" });
+    sourceItems.push_back ({ SourceType::suggested, 0, "Suggested next" });
+    sourceItems.push_back ({ SourceType::history, 0, "History" });
+    sourceItems.push_back ({ SourceType::header, 0, "PLAYLISTS" });
+    for (int i = 0; i < (int) library.playlists.size(); ++i)
+        sourceItems.push_back ({ SourceType::playlist, i, library.playlists[(size_t) i].name });
+    sourceItems.push_back ({ SourceType::newPlaylist, 0, "+ New playlist" });
+    sourceItems.push_back ({ SourceType::newCrate, 0, "+ New crate" });
+    sourceItems.push_back ({ SourceType::header, 1, "FOLDERS" });
+    for (int i = 0; i < library.folders.size(); ++i)
+    {
+        const auto f = library.folders[i];
+        int same = 0;
+        for (auto& o : library.folders) if (o.getFileName() == f.getFileName()) ++same;
+        sourceItems.push_back ({ SourceType::folder, i, same > 1 ? f.getFileName() + "  (" + f.getParentDirectory().getFileName() + ")" : f.getFileName() });
+    }
+    sourceItems.push_back ({ SourceType::addFolder, 0, "+ Add music folder" });
+    if (current.type == SourceType::playlist && current.index >= (int) library.playlists.size()) current = { SourceType::all, 0, {} };
+    if (current.type == SourceType::folder && current.index >= library.folders.size()) current = { SourceType::all, 0, {} };
+    sources.updateContent();
+    sources.repaint();
+}
+
+void LibraryView::selectSource (Source s)
+{
+    current = s;
+    table.getHeader().setColumnVisible (colMatch, s.type == SourceType::suggested);
+    sources.repaint();
+    rebuild();
+    table.deselectAllRows();
+    if (! rows.empty()) table.selectRow (0);
+}
 
 void LibraryView::rebuild()
 {
     const juce::File keep = selectedFile();
     rows.clear();
+    rowNote.clear();
     const auto q = search.getText().trim();
     auto matches = [&q] (const TrackInfo& t)
     {
         if (q.isEmpty()) return true;
         return t.title.containsIgnoreCase (q) || t.artist.containsIgnoreCase (q) || (t.bpm > 0 && juce::String ((int) std::lround (t.bpm)) == q)
-            || analysis::camelot (t.key).equalsIgnoreCase (q) || t.file.getFileName().containsIgnoreCase (q);
+            || analysis::camelot (t.key).equalsIgnoreCase (q) || analysis::keyName (t.key).equalsIgnoreCase (q) || t.file.getFileName().containsIgnoreCase (q);
     };
-    if (source == 1) { for (auto& t : library.history) if (matches (t)) rows.push_back (t); }
-    else
+    auto infoFor = [this] (const juce::File& f)
     {
-        const juce::File folder = source >= 2 && source - 2 < library.folders.size() ? library.folders[source - 2] : juce::File();
-        for (auto& t : library.tracks)
-            if ((folder == juce::File() || t.file.isAChildOf (folder)) && matches (t)) rows.push_back (t);
+        for (auto& t : library.tracks) if (t.file == f) return t;
+        return library.infoFor (f);
+    };
+
+    switch (current.type)
+    {
+        case SourceType::history:
+            for (auto& t : library.history) if (matches (t)) rows.push_back (t);
+            break;
+        case SourceType::suggested:
+        {
+            if (suggestRef)
+            {
+                lastRef = suggestRef();
+                for (auto& sg : library.suggest (lastRef.bpm, lastRef.key, lastRef.energy, lastRef.file))
+                    if (matches (sg.info)) { rows.push_back (sg.info); rowNote.push_back (sg.why); }
+            }
+            break;
+        }
+        case SourceType::playlist:
+            if (current.index < (int) library.playlists.size())
+                for (auto& f : library.playlists[(size_t) current.index].files)
+                    if (auto t = infoFor (f); matches (t)) rows.push_back (t);
+            break;
+        case SourceType::folder:
+        {
+            const auto folder = current.index < library.folders.size() ? library.folders[current.index] : juce::File();
+            for (auto& t : library.tracks) if (t.file.isAChildOf (folder) && matches (t)) rows.push_back (t);
+            break;
+        }
+        default:
+            for (auto& t : library.tracks) if (matches (t)) rows.push_back (t);
+            break;
     }
-    if (sortCol != 0)
+    if (sortCol != 0 && current.type != SourceType::suggested)
     {
         std::stable_sort (rows.begin(), rows.end(), [this] (const TrackInfo& a, const TrackInfo& b)
         {
             int c = 0;
+            auto cmp = [] (double x, double y) { return x < y ? -1 : (x > y ? 1 : 0); };
             switch (sortCol)
             {
                 case colTitle: c = a.title.compareNatural (b.title); break;
                 case colArtist: c = a.artist.compareNatural (b.artist); break;
-                case colBpm: c = a.bpm < b.bpm ? -1 : (a.bpm > b.bpm ? 1 : 0); break;
+                case colBpm: c = cmp (a.bpm, b.bpm); break;
                 case colKey: c = analysis::camelot (a.key).compareNatural (analysis::camelot (b.key)); break;
-                case colTime: c = a.duration < b.duration ? -1 : (a.duration > b.duration ? 1 : 0); break;
+                case colEnergy: c = cmp (a.energy, b.energy); break;
+                case colRating: c = cmp (a.rating, b.rating); break;
+                case colTime: c = cmp (a.duration, b.duration); break;
                 default: break;
             }
             return sortFwd ? c < 0 : c > 0;
@@ -178,11 +255,11 @@ void LibraryView::rebuild()
 void LibraryView::resized()
 {
     auto r = getLocalBounds().reduced (4);
-    auto left = r.removeFromLeft (200);
+    auto left = r.removeFromLeft (210);
     analyseButton.setBounds (left.removeFromBottom (22));
     left.removeFromBottom (4);
     sources.setBounds (left);
-    r.removeFromLeft (6);
+    r.removeFromLeft (4);
     search.setBounds (r.removeFromTop (24));
     r.removeFromTop (4);
     table.setBounds (r);
@@ -193,13 +270,23 @@ void LibraryView::paint (juce::Graphics& g)
     g.fillAll (Theme::bg);
     g.setColour (Theme::line);
     g.drawRect (getLocalBounds());
-    if (library.isScanning() || library.analyseTotal.load() > library.analysedCount.load())
+}
+
+void LibraryView::paintOverChildren (juce::Graphics& g)
+{
+    juce::String s;
+    if (library.isScanning()) s = "Scanning folders...";
+    else if (library.analyseTotal.load() > library.analysedCount.load())
+        s = "Analysing " + juce::String (library.analysedCount.load()) + " / " + juce::String (library.analyseTotal.load()) + (library.pauseAnalysis.load() ? " (paused while playing)" : "");
+    else if (current.type == SourceType::suggested && suggestRef)
     {
-        juce::String s = library.isScanning() ? "Scanning folders..." : "Analysing " + juce::String (library.analysedCount.load()) + " / " + juce::String (library.analyseTotal.load());
-        g.setColour (Theme::accent);
-        g.setFont (Theme::ui (11.0f, true));
-        g.drawText (s, search.getBounds().withTrimmedLeft (search.getWidth() - 220).reduced (8, 0), juce::Justification::centredRight);
+        const auto r = suggestRef();
+        s = r.bpm > 0 ? "Matching deck " + juce::String (r.deck + 1) + ":  " + juce::String (r.bpm, 1) + " BPM  " + analysis::camelot (r.key) : "Play a track to get suggestions";
     }
+    if (s.isEmpty()) return;
+    g.setColour (Theme::accent);
+    g.setFont (Theme::ui (11.0f, true));
+    g.drawText (s, search.getBounds().reduced (8, 0), juce::Justification::centredRight);
 }
 
 int LibraryView::getNumRows() { return (int) rows.size(); }
@@ -215,6 +302,39 @@ void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, 
     const auto& t = rows[(size_t) row];
     bool played = false;
     for (auto& x : library.history) if (x.file == t.file) { played = true; break; }
+    switch (col)
+    {
+        case colArt:
+        {
+            if (t.colour > 0) { g.setColour (Theme::trackColour (t.colour)); g.fillRect (0, 0, 3, h); }
+            auto img = library.artwork.get (t.file, 40);
+            auto box = juce::Rectangle<int> (4, 1, h - 2, h - 2).toFloat();
+            if (img.isValid()) g.drawImage (img, box);
+            else { g.setColour (juce::Colour (0xff1d1d21)); g.fillRect (box); g.setColour (Theme::textFaint); g.drawEllipse (box.reduced (5), 1.0f); }
+            return;
+        }
+        case colRating:
+        {
+            for (int i = 0; i < 5; ++i)
+            {
+                juce::Path star;
+                star.addStar ({ 8.0f + i * 14.0f, h * 0.5f }, 5, 2.4f, 5.5f);
+                g.setColour (i < t.rating ? Theme::yellow : juce::Colour (0xff3a3a40));
+                g.fillPath (star);
+            }
+            return;
+        }
+        case colEnergy:
+        {
+            if (t.energy <= 0) break;
+            auto b = juce::Rectangle<float> (6, h * 0.35f, (float) (w - 12), h * 0.3f);
+            g.setColour (juce::Colour (0xff26262a)); g.fillRect (b);
+            g.setColour (juce::Colour::fromHSV (0.33f - t.energy / 10.0f * 0.33f, 0.8f, 0.95f, 1.0f));
+            g.fillRect (b.withWidth (b.getWidth() * t.energy / 10.0f));
+            return;
+        }
+        default: break;
+    }
     g.setFont (Theme::ui (12.0f, col == colTitle));
     g.setColour (played ? Theme::textDim : Theme::text);
     juce::String s;
@@ -223,34 +343,90 @@ void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, 
         case colTitle: s = t.title; break;
         case colArtist: s = t.artist; break;
         case colBpm: s = t.bpm > 0 ? juce::String (t.bpm, t.bpm == std::round (t.bpm) ? 0 : 2) : "-"; break;
-        case colKey: s = analysis::camelot (t.key); g.setColour (keyColour (t.key)); g.setFont (Theme::ui (13.0f, true)); break;
+        case colKey:
+        {
+            s = analysis::camelot (t.key);
+            const int num = s.getIntValue();
+            g.setColour (t.key < 0 ? Theme::textDim : juce::Colour::fromHSV (std::fmod ((num - 1) / 12.0f + 0.55f, 1.0f), 0.65f, 0.95f, 1.0f));
+            g.setFont (Theme::ui (12.0f, true));
+            break;
+        }
         case colTime: s = t.duration > 0 ? juce::String ((int) t.duration / 60) + ":" + juce::String ((int) t.duration % 60).paddedLeft ('0', 2) : "-"; break;
+        case colMatch: s = row < (int) rowNote.size() ? rowNote[(size_t) row] : juce::String(); g.setColour (Theme::green); break;
         default: break;
     }
-    g.drawText (s, 6, 0, w - 8, h, col >= colBpm ? juce::Justification::centred : juce::Justification::centredLeft, true);
+    g.drawText (s, 6, 0, w - 8, h, (col == colBpm || col == colKey || col == colTime) ? juce::Justification::centred : juce::Justification::centredLeft, true);
 }
 
-void LibraryView::cellClicked (int row, int, const juce::MouseEvent& e)
+juce::Array<juce::File> LibraryView::selectedFiles() const
 {
-    if (! e.mods.isPopupMenu() || row < 0 || row >= (int) rows.size()) return;
+    juce::Array<juce::File> fs;
+    const auto sel = table.getSelectedRows();
+    for (int i = 0; i < sel.size(); ++i)
+        if (sel[i] >= 0 && sel[i] < (int) rows.size()) fs.add (rows[(size_t) sel[i]].file);
+    return fs;
+}
+
+void LibraryView::cellClicked (int row, int col, const juce::MouseEvent& e)
+{
+    if (row < 0 || row >= (int) rows.size()) return;
+    if (e.mods.isPopupMenu()) { if (! table.isRowSelected (row)) table.selectRow (row); showTrackMenu (row); return; }
+    if (col == colRating)
+    {
+        const int stars = juce::jlimit (0, 5, (e.x + 6) / 14);
+        library.setRating (rows[(size_t) row].file, stars == rows[(size_t) row].rating ? 0 : stars);
+    }
+}
+
+void LibraryView::showTrackMenu (int row)
+{
+    const auto files = selectedFiles();
+    if (files.isEmpty()) return;
     const auto f = rows[(size_t) row].file;
     juce::PopupMenu m;
     for (int d = 0; d < 4; ++d) m.addItem (d + 1, "Load to Deck " + juce::String (d + 1));
+    m.addSeparator();
+    juce::PopupMenu pl;
+    for (int i = 0; i < (int) library.playlists.size(); ++i) pl.addItem (200 + i, library.playlists[(size_t) i].name);
+    if (! library.playlists.empty()) pl.addSeparator();
+    pl.addItem (199, "New playlist...");
+    m.addSubMenu ("Add to playlist", pl);
+    if (current.type == SourceType::playlist) m.addItem (60, "Remove from this playlist");
+    juce::PopupMenu col;
+    for (int c = 0; c <= 8; ++c) col.addColouredItem (300 + c, Theme::trackColourName (c), c == 0 ? Theme::text : Theme::trackColour (c));
+    m.addSubMenu ("Colour", col);
+    juce::PopupMenu rate;
+    for (int r = 0; r <= 5; ++r) rate.addItem (400 + r, r == 0 ? juce::String ("No rating") : juce::String::repeatedString ("*", r));
+    m.addSubMenu ("Rating", rate);
     juce::PopupMenu smp;
     for (int s = 0; s < 16; ++s) smp.addItem (100 + s, "Slot " + juce::String (s + 1));
     m.addSubMenu ("Load into sampler", smp);
     m.addItem (50, "Show in folder");
-    m.showMenuAsync ({}, [this, f] (int r)
+    m.showMenuAsync ({}, [this, f, files] (int r)
     {
         if (r >= 1 && r <= 4 && onLoad) onLoad (r - 1, f);
-        else if (r >= 100) engine.loadSample (r - 100, f);
+        else if (r >= 100 && r < 116) engine.loadSample (r - 100, f);
         else if (r == 50) f.revealToUser();
+        else if (r == 60) library.removeFromPlaylist (current.index, files);
+        else if (r >= 200) library.addToPlaylist (r - 200, files);
+        else if (r == 199)
+        {
+            const int idx = library.createPlaylist ("Playlist " + juce::String ((int) library.playlists.size() + 1), false);
+            library.addToPlaylist (idx, files);
+        }
+        else if (r >= 300 && r <= 308) for (auto& x : files) library.setColour (x, r - 300);
+        else if (r >= 400 && r <= 405) for (auto& x : files) library.setRating (x, r - 400);
     });
 }
 
 void LibraryView::cellDoubleClicked (int row, int, const juce::MouseEvent&)
 {
     if (row >= 0 && row < (int) rows.size() && onLoad && pickDeck) onLoad (pickDeck(), rows[(size_t) row].file);
+}
+
+void LibraryView::deleteKeyPressed (int)
+{
+    if (current.type == SourceType::playlist) library.removeFromPlaylist (current.index, selectedFiles());
 }
 
 void LibraryView::sortOrderChanged (int col, bool forwards)
@@ -261,55 +437,165 @@ void LibraryView::sortOrderChanged (int col, bool forwards)
 
 juce::var LibraryView::getDragSourceDescription (const juce::SparseSet<int>& sel)
 {
-    if (sel.isEmpty()) return {};
-    const int r = sel[0];
-    return r >= 0 && r < (int) rows.size() ? juce::var (rows[(size_t) r].file.getFullPathName()) : juce::var();
+    juce::StringArray paths;
+    for (int i = 0; i < sel.size(); ++i)
+        if (sel[i] >= 0 && sel[i] < (int) rows.size()) paths.add (rows[(size_t) sel[i]].file.getFullPathName());
+    return paths.isEmpty() ? juce::var() : juce::var (paths.joinIntoString ("\n"));
 }
 
-void LibraryView::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
+// ---------------- side list
+void LibraryView::paintSource (int row, juce::Graphics& g, int w, int h, bool)
 {
-    const bool current = row == source;
-    if (current) { g.setColour (juce::Colour (0xff1c4f9c)); g.fillRect (0, 0, w, h); }
-    juce::ignoreUnused (selected);
-    g.setFont (Theme::ui (12.0f, current));
-    if (row == 0) { g.setColour (Theme::text); g.drawText ("All Tracks  (" + juce::String ((int) library.tracks.size()) + ")", 10, 0, w - 12, h, juce::Justification::centredLeft); }
-    else if (row == 1) { g.setColour (Theme::text); g.drawText ("History", 10, 0, w - 12, h, juce::Justification::centredLeft); }
-    else if (row - 2 < library.folders.size())
+    if (row < 0 || row >= (int) sourceItems.size()) return;
+    const auto& s = sourceItems[(size_t) row];
+    const bool isCurrent = s.type == current.type && s.index == current.index && s.type != SourceType::header;
+    if (isCurrent) { g.setColour (juce::Colour (0xff1c4f9c)); g.fillRect (0, 0, w, h); }
+    if (row == dropRow) { g.setColour (Theme::accent); g.drawRect (0, 0, w, h, 2); }
+    switch (s.type)
     {
-        g.setColour (Theme::textDim);
-        const auto f = library.folders[row - 2];
-        int same = 0;
-        for (auto& o : library.folders) if (o.getFileName() == f.getFileName()) ++same;
-        const auto name = same > 1 ? f.getFileName() + "  (" + f.getParentDirectory().getFileName() + ")" : f.getFileName();
-        g.drawText (name, 22, 0, w - 24, h, juce::Justification::centredLeft);
+        case SourceType::header:
+            g.setColour (Theme::textFaint); g.setFont (Theme::ui (9.5f, true));
+            g.drawText (s.label, 8, 0, w - 10, h, juce::Justification::bottomLeft);
+            return;
+        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder:
+            g.setColour (Theme::accent); g.setFont (Theme::ui (11.5f));
+            g.drawText (s.label, 14, 0, w - 16, h, juce::Justification::centredLeft);
+            return;
+        case SourceType::playlist:
+        {
+            const auto& pl = library.playlists[(size_t) s.index];
+            g.setColour (Theme::textDim); g.setFont (Theme::ui (10.0f));
+            g.drawText (pl.crate ? "[ ]" : "=", 10, 0, 18, h, juce::Justification::centredLeft);
+            g.setColour (Theme::text); g.setFont (Theme::ui (12.0f, isCurrent));
+            g.drawText (s.label, 28, 0, w - 60, h, juce::Justification::centredLeft, true);
+            g.setColour (Theme::textFaint); g.setFont (Theme::ui (10.0f));
+            g.drawText (juce::String ((int) pl.files.size()), w - 34, 0, 30, h, juce::Justification::centredRight);
+            return;
+        }
+        case SourceType::folder:
+            g.setColour (Theme::textDim); g.setFont (Theme::ui (12.0f, isCurrent));
+            g.drawText (s.label, 18, 0, w - 20, h, juce::Justification::centredLeft, true);
+            return;
+        default:
+        {
+            g.setColour (s.type == SourceType::suggested ? Theme::green : Theme::text);
+            g.setFont (Theme::ui (12.0f, true));
+            juce::String label = s.label;
+            if (s.type == SourceType::all) label += "  (" + juce::String ((int) library.tracks.size()) + ")";
+            g.drawText (label, 10, 0, w - 12, h, juce::Justification::centredLeft, true);
+            return;
+        }
     }
-    else { g.setColour (Theme::accent); g.drawText ("+ Add music folder", 10, 0, w - 12, h, juce::Justification::centredLeft); }
 }
 
-void LibraryView::listBoxItemClicked (int row, const juce::MouseEvent& e)
+void LibraryView::sourceClicked (int row, const juce::MouseEvent& e)
 {
-    if (row == 2 + library.folders.size())
+    if (row < 0 || row >= (int) sourceItems.size()) return;
+    const auto s = sourceItems[(size_t) row];
+    switch (s.type)
     {
-        chooser = std::make_unique<juce::FileChooser> ("Add a music folder", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
-        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                              [this] (const juce::FileChooser& fc) { if (fc.getResult().isDirectory()) library.addFolder (fc.getResult()); });
+        case SourceType::header: return;
+        case SourceType::newPlaylist:
+        case SourceType::newCrate:
+        {
+            const bool crate = s.type == SourceType::newCrate;
+            auto* w = new juce::AlertWindow (crate ? "New crate" : "New playlist", "Name:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor ("name", crate ? "New crate" : "New playlist");
+            w->addButton ("Create", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, crate] (int r)
+            {
+                if (r == 1 && w->getTextEditorContents ("name").trim().isNotEmpty())
+                {
+                    const int idx = library.createPlaylist (w->getTextEditorContents ("name").trim(), crate);
+                    selectSource ({ SourceType::playlist, idx, {} });
+                }
+            }), true);
+            return;
+        }
+        case SourceType::addFolder:
+            chooser = std::make_unique<juce::FileChooser> ("Add a music folder", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                  [this] (const juce::FileChooser& fc) { if (fc.getResult().isDirectory()) library.addFolder (fc.getResult()); });
+            return;
+        default: break;
+    }
+    if (e.mods.isPopupMenu() && s.type == SourceType::playlist)
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Rename...");
+        m.addItem (2, "Delete playlist");
+        m.showMenuAsync ({}, [this, s] (int r)
+        {
+            if (r == 2) library.deletePlaylist (s.index);
+            if (r == 1)
+            {
+                auto* w = new juce::AlertWindow ("Rename", "Name:", juce::MessageBoxIconType::NoIcon);
+                w->addTextEditor ("name", library.playlists[(size_t) s.index].name);
+                w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, s] (int res)
+                {
+                    if (res == 1) library.renamePlaylist (s.index, w->getTextEditorContents ("name").trim());
+                }), true);
+            }
+        });
         return;
     }
-    if (e.mods.isPopupMenu() && row >= 2)
+    if (e.mods.isPopupMenu() && s.type == SourceType::folder)
     {
         juce::PopupMenu m;
         m.addItem (1, "Remove folder from library");
         m.addItem (2, "Rescan");
-        m.showMenuAsync ({}, [this, row] (int r)
+        m.showMenuAsync ({}, [this, s] (int r)
         {
-            if (r == 1) { library.removeFolder (row - 2); source = 0; }
+            if (r == 1) { library.removeFolder (s.index); current = { SourceType::all, 0, {} }; }
             if (r == 2) library.rescan();
         });
         return;
     }
-    source = row;
+    selectSource (s);
+}
+
+int LibraryView::sourceRowAt (juce::Point<int> p) const
+{
+    if (! sources.getBounds().contains (p)) return -1;
+    return sources.getRowContainingPosition (p.x - sources.getX(), p.y - sources.getY());
+}
+
+void LibraryView::dropFilesOnRow (int row, const juce::Array<juce::File>& files)
+{
+    if (row < 0 || row >= (int) sourceItems.size() || files.isEmpty()) return;
+    const auto s = sourceItems[(size_t) row];
+    if (s.type == SourceType::playlist) library.addToPlaylist (s.index, files);
+    else if (s.type == SourceType::newPlaylist || s.type == SourceType::newCrate)
+    {
+        const int idx = library.createPlaylist ("Playlist " + juce::String ((int) library.playlists.size() + 1), s.type == SourceType::newCrate);
+        library.addToPlaylist (idx, files);
+    }
+}
+
+void LibraryView::itemDragMove (const SourceDetails& d) { dropRow = sourceRowAt (d.localPosition.toInt()); sources.repaint(); }
+void LibraryView::fileDragMove (const juce::StringArray&, int x, int y) { dropRow = sourceRowAt ({ x, y }); sources.repaint(); }
+
+void LibraryView::itemDropped (const SourceDetails& d)
+{
+    const int row = sourceRowAt (d.localPosition.toInt());
+    dropRow = -1;
+    juce::Array<juce::File> files;
+    for (auto& p : juce::StringArray::fromLines (d.description.toString())) if (p.isNotEmpty()) files.add (juce::File (p));
+    dropFilesOnRow (row, files);
     sources.repaint();
-    rebuild();
+}
+
+void LibraryView::filesDropped (const juce::StringArray& paths, int x, int y)
+{
+    const int row = sourceRowAt ({ x, y });
+    dropRow = -1;
+    juce::Array<juce::File> files;
+    for (auto& p : paths) if (Library::isAudioFile (juce::File (p))) files.add (juce::File (p));
+    dropFilesOnRow (row, files);
+    sources.repaint();
 }
 
 void LibraryView::browse (int delta)
@@ -322,9 +608,19 @@ void LibraryView::browse (int delta)
 
 void LibraryView::back()
 {
-    source = source == 0 ? 1 : 0;
-    sources.repaint();
-    rebuild();
+    // BACK on the controller: step through the side list (Collection -> Suggested -> History -> playlists ...)
+    int idx = 0;
+    for (int i = 0; i < (int) sourceItems.size(); ++i)
+        if (sourceItems[(size_t) i].type == current.type && sourceItems[(size_t) i].index == current.index) idx = i;
+    for (int k = 1; k <= (int) sourceItems.size(); ++k)
+    {
+        const auto& s = sourceItems[(size_t) ((idx + k) % (int) sourceItems.size())];
+        if (s.type == SourceType::all || s.type == SourceType::suggested || s.type == SourceType::history || s.type == SourceType::playlist || s.type == SourceType::folder)
+        {
+            selectSource (s);
+            return;
+        }
+    }
 }
 
 juce::File LibraryView::selectedFile() const

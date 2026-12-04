@@ -19,6 +19,7 @@ struct Track
     double bpm = 0.0;          // detected (or cached) tempo
     double firstBeat = 0.0;    // seconds, first downbeat of the grid
     int key = -1;              // 0..11 major (C = 0), 12..23 minor, -1 unknown
+    int energy = 0;            // 1..10 (0 = unknown)
 
     std::vector<double> hotCues = std::vector<double> (16, -1.0);   // seconds, -1 = empty
     std::vector<double> memoryCues;                                 // seconds
@@ -36,6 +37,7 @@ namespace analysis
     /** Finds tempo + grid phase. range: tempos are folded into [minBpm, 2 * minBpm). */
     void detectBeats (Track&, double minBpm = 78.0);
     void detectKey (Track&);
+    void computeEnergy (Track&);
 
     juce::String keyName (int key);       // "Am", "C#"
     juce::String camelot (int key);       // "8A"

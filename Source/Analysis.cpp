@@ -269,6 +269,27 @@ void detectKey (Track& t)
     t.key = key;
 }
 
+void computeEnergy (Track& t)
+{
+    // loudness (RMS over 1 s windows, quietest 20 % ignored) + how much of it is low end, mapped to 1..10
+    const int win = (int) t.sampleRate;
+    std::vector<double> rms;
+    auto* L = t.audio.getReadPointer (0);
+    auto* R = t.audio.getReadPointer (1);
+    for (juce::int64 s = 0; s + win <= t.numFrames; s += win)
+    {
+        double acc = 0;
+        for (int i = 0; i < win; i += 4) { const double x = 0.5 * (L[s + i] + R[s + i]); acc += x * x; }
+        rms.push_back (std::sqrt (acc / (win / 4)));
+    }
+    if (rms.empty()) return;
+    std::sort (rms.begin(), rms.end());
+    double sum = 0; int n = 0;
+    for (size_t i = rms.size() / 5; i < rms.size(); ++i) { sum += rms[i]; ++n; }
+    const double db = juce::Decibels::gainToDecibels (sum / juce::jmax (1, n), -80.0);
+    t.energy = juce::jlimit (1, 10, (int) std::lround ((db + 24.0) / 16.0 * 9.0 + 1.0));
+}
+
 juce::String keyName (int key)
 {
     if (key < 0) return "-";

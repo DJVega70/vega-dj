@@ -548,6 +548,14 @@ void DeckView::paint (juce::Graphics& g)
     g.setColour (col);
     g.setFont (Theme::ui (compact ? 13.0f : 15.0f, true));
     g.drawText (juce::String (index + 1), num, juce::Justification::centredLeft);
+    if (t != nullptr && artFor)
+    {
+        auto artBox = h.removeFromLeft (h.getHeight()).reduced (1).toFloat();
+        auto img = artFor (t->file, 96);
+        if (img.isValid()) g.drawImage (img, artBox);
+        else { g.setColour (juce::Colour (0xff1d1d21)); g.fillRect (artBox); g.setColour (Theme::textFaint); g.drawEllipse (artBox.reduced (artBox.getWidth() * 0.25f), 1.2f); }
+        h.removeFromLeft (8);
+    }
 
     // time (remaining big, elapsed small) on the right of the header
     if (t != nullptr)
@@ -674,6 +682,6 @@ void DeckView::filesDropped (const juce::StringArray& files, int, int)
 void DeckView::itemDropped (const SourceDetails& s)
 {
     dropHover = false; repaint();
-    const juce::File f (s.description.toString());
+    const juce::File f (s.description.toString().upToFirstOccurrenceOf ("\n", false, false));
     if (f.existsAsFile() && onLoadFile) onLoadFile (index, f);
 }

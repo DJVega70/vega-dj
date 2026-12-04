@@ -42,6 +42,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - PAD FX 1 / PAD FX 2 (momentary rolls, echoes, trans, reverb, flanger and more)
 
 **Library**
+- Playlists and crates: drag tracks (several at once) onto them, or right-click > Add to playlist. Delete removes tracks from a playlist.
+- Album art (embedded in MP3 / FLAC, or cover.jpg / folder.jpg) in the browser and the deck headers.
+- Track colours, 0-5 star ratings (click the stars), and an energy meter (1-10) worked out during analysis.
+- **Suggested next**: tracks that mix well with what's playing, based on BPM (incl. half / double time), harmonic key (same, +/-1, relative, diagonal), energy, rating and whether you've already played them. The MATCH column says why.
+- Keyboard shortcuts for both decks, the browser and the app (full list in Settings).
 - Music folders, search (title, artist, BPM, key), sortable columns and History.
 - Analyse all, ID3 tags, drag and drop onto decks and sampler slots.
 - DETACH pops the browser out into its own window, for a second monitor; close that window to dock it back. Browse with the rotary selector and press LOAD. The software refuses to load onto a playing deck from the controller, for gig safety.

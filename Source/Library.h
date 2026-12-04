@@ -1,6 +1,9 @@
 #pragma once
 #include "Analysis.h"
 #include <juce_events/juce_events.h>
+#include <juce_graphics/juce_graphics.h>
+#include <deque>
+#include <map>
 
 struct TrackInfo
 {
@@ -8,6 +11,27 @@ struct TrackInfo
     juce::String title, artist;
     double bpm = 0.0, duration = 0.0;
     int key = -1;
+    int colour = 0;      // 0 none, 1..8 (track colour tag)
+    int rating = 0;      // 0..5 stars
+    int energy = 0;      // 1..10, 0 unknown
+};
+
+struct Playlist
+{
+    juce::String name;
+    bool crate = false;              // crates: unordered collections; playlists keep your order
+    std::vector<juce::File> files;
+};
+
+/** Embedded cover art (ID3 APIC, FLAC PICTURE) or cover.jpg / folder.jpg next to the file. Message thread only. */
+class ArtworkCache
+{
+public:
+    juce::Image get (const juce::File&, int size);
+    static juce::Image load (const juce::File&);
+private:
+    std::map<juce::String, juce::Image> cache;
+    std::deque<juce::String> order;
 };
 
 /** Music folders, the scanned track list, and the analysis cache (BPM / grid / key / cues per file). */
@@ -30,11 +54,30 @@ public:
     /** Fills a decoded track's analysis from the cache. Returns true if it was cached. */
     bool applyCache (Track&);
     void storeAnalysis (const Track&);
+    void updateTrackInfo (const TrackInfo&);        // refresh the in-memory lists (message thread)
     void storeCues (const juce::File&, const std::vector<double>& hot, const std::vector<double>& memory);
     void save();
 
     void addToHistory (const TrackInfo&);
     TrackInfo infoFor (const juce::File&) const;
+
+    // playlists / crates
+    std::vector<Playlist> playlists;
+    int createPlaylist (const juce::String& name, bool crate);
+    void deletePlaylist (int);
+    void renamePlaylist (int, const juce::String&);
+    void addToPlaylist (int, const juce::Array<juce::File>&);
+    void removeFromPlaylist (int, const juce::Array<juce::File>&);
+
+    // per-track tags
+    void setColour (const juce::File&, int colour);
+    void setRating (const juce::File&, int rating);
+
+    /** Tracks that mix well after this one: BPM within range (or half / double), harmonic key, similar energy. */
+    struct Suggestion { TrackInfo info; double score; juce::String why; };
+    std::vector<Suggestion> suggest (double bpm, int key, int energy, const juce::File& exclude, int max = 60) const;
+
+    ArtworkCache artwork;
 
     static bool isAudioFile (const juce::File&);
     static void readTags (const juce::File&, juce::String& title, juce::String& artist);

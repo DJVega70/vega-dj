@@ -38,7 +38,7 @@ namespace
 
             done.onUp = [this] { if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState (0); };
             addAndMakeVisible (done);
-            setSize (640, 100);
+            setSize (760, 100);
             layout();
             startTimerHz (4);
         }
@@ -48,7 +48,7 @@ namespace
 
         void layout()
         {
-            const int w = 640;
+            const int w = 760;
             int y = 54;                                   // below the header
             audioCard = { pad, y, w - 2 * pad, titleH + devices.getHeight() + 14 };
             devices.setBounds (audioCard.getX() + 6, audioCard.getY() + titleH + 4, audioCard.getWidth() - 12, devices.getHeight());
@@ -65,6 +65,8 @@ namespace
             curve.setBounds (curveCard.reduced (14, 0).withTop (curveCard.getY() + titleH + 4).withHeight (28));
             y = jogCard.getBottom() + cardGap;
 
+            keysCard = { pad, y, w - 2 * pad, titleH + 132 };
+            y = keysCard.getBottom() + cardGap;
             done.setBounds (w - pad - 96, y + 4, 96, 32);
             const int h = y + 48;
             if (getWidth() != w || getHeight() != h) setSize (w, h);
@@ -100,6 +102,20 @@ namespace
             card (g, routingCard, "OUTPUT ROUTING");
             card (g, jogCard, "JOG WHEEL RESOLUTION");
             card (g, curveCard, "CROSSFADER CURVE");
+            card (g, keysCard, "KEYBOARD SHORTCUTS");
+            {
+                const char* lines[] {
+                    "Left deck:   Z cue (hold)   X play   C sync   A loop 4 / exit   S / D jump -4 / +4   1-4 hot cues A-D (Shift = delete)",
+                    "Right deck:  N cue (hold)   M play   ,  sync   J loop 4 / exit   K / L jump -4 / +4   7 8 9 0 hot cues A-D",
+                    "Browser:  Up / Down select   Page Up / Down   Enter load to a free deck   Shift+Left / Right load left / right deck",
+                    "               Ctrl+F search   Esc clear search   Ctrl+G suggested tracks   Delete remove from playlist",
+                    "App:  Ctrl+R record   Ctrl+M mixer   Ctrl+D detach browser   Ctrl+L big library   Ctrl+2 / Ctrl+4 decks",
+                    "          F11 full screen   Ctrl+,  settings" };
+                g.setFont (Theme::mono (10.5f));
+                g.setColour (Theme::text);
+                int ly = keysCard.getY() + titleH + 4;
+                for (auto* l : lines) { g.drawText (l, keysCard.getX() + 14, ly, keysCard.getWidth() - 28, 18, juce::Justification::centredLeft, true); ly += 20; }
+            }
 
             // audio hint / latency line
             auto hint = audioCard.withTop (audioCard.getBottom() - 30).reduced (14, 6);
@@ -128,7 +144,7 @@ namespace
         juce::AudioDeviceSelectorComponent devices;
         juce::ComboBox routing, jog, curve;
         ui::Key done { "DONE", Theme::accent };
-        juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard;
+        juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard;
         bool inLayout = false;
     };
 }
@@ -159,6 +175,7 @@ MainComponent::MainComponent()
     {
         deckViews[(size_t) i] = std::make_unique<DeckView> (engine, ctl, i);
         deckViews[(size_t) i]->onLoadFile = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
+        deckViews[(size_t) i]->artFor = [this] (const juce::File& f, int size) { return library.artwork.get (f, size); };
         addChildComponent (*deckViews[(size_t) i]);
     }
     addChildComponent (mixer);
@@ -167,6 +184,23 @@ MainComponent::MainComponent()
     addAndMakeVisible (samplerView);
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
+    libraryView.suggestRef = [this]
+    {
+        SuggestRef r;
+        int d = engine.syncMasterDeck.load();
+        if (d < 0) for (int i = 0; i < 4; ++i) if (engine.decks[(size_t) i]->track() != nullptr && engine.decks[(size_t) i]->playing.load()) { d = i; break; }
+        if (d < 0) for (int i = 0; i < 4; ++i) if (engine.decks[(size_t) i]->track() != nullptr) { d = i; break; }
+        if (d < 0) return r;
+        auto& deck = *engine.decks[(size_t) d];
+        auto t = deck.track();
+        r.deck = d;
+        r.file = t->file;
+        r.bpm = deck.effBpm.load() > 0 ? deck.effBpm.load() : t->bpm;
+        r.key = deck.effectiveKey();
+        r.energy = t->energy;
+        return r;
+    };
+    browserHost.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
 
     ctl.onBrowse = [this] (int delta) { libraryView.browse (delta); };
     ctl.onLoad = [this] (int d) { auto f = libraryView.selectedFile(); if (f.existsAsFile()) loadToDeck (d, f, true); };
@@ -311,6 +345,7 @@ void MainComponent::loadToDeck (int d, const juce::File& f, bool fromController)
                 analysis::detectBeats (*t);
                 analysis::detectKey (*t);
             }
+            if (t->energy <= 0) analysis::computeEnergy (*t);
             analysis::computeWaveform (*t);
         }
         juce::MessageManager::callAsync ([this, d, f, t]
@@ -325,8 +360,8 @@ void MainComponent::loadToDeck (int d, const juce::File& f, bool fromController)
             }
             library.storeAnalysis (*t);
             engine.decks[(size_t) d]->load (t);
-            const TrackInfo info { f, t->title, t->artist, t->bpm, t->lengthSeconds(), t->key };
-            for (auto& x : library.tracks) if (x.file == f) { x = info; break; }
+            const auto info = library.infoFor (f);
+            library.updateTrackInfo (info);
             library.addToHistory (info);
             library.save();
         });
@@ -537,23 +572,92 @@ void MainComponent::paint (juce::Graphics& g)
     }
 }
 
+/*  Keyboard shortcuts (also listed in Settings):
+      Left deck  Z cue (hold) · X play · C sync · A loop 4 / exit · S / D beat jump -4 / +4 · 1-4 hot cues A-D (Shift = delete)
+      Right deck N cue (hold) · M play · , sync · J loop 4 / exit · K / L beat jump -4 / +4 · 7 8 9 0 hot cues A-D
+      Browser    Up / Down select · Page Up / Down · Enter load to a free deck · Shift+Left / Right load to left / right deck
+                 Ctrl+F search · Esc clear search · Ctrl+G suggested tracks
+      App        Ctrl+R record · Ctrl+M mixer · Ctrl+D detach browser · Ctrl+L big library · Ctrl+2 / Ctrl+4 decks · F11 full screen · Ctrl+, settings  */
 bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
-    // keyboard fallback when the controller is not plugged in
-    auto& d1 = *engine.decks[0];
-    auto& d2 = *engine.decks[1];
     using C = Deck::Cmd;
-    switch (k.getKeyCode())
+    const int code = k.getKeyCode();
+    const auto mods = k.getModifiers();
+    const int left = deckCount == 4 ? 0 : ctl.activeDeck[0].load();
+    const int right = deckCount == 4 ? 1 : ctl.activeDeck[1].load();
+    auto& L = *engine.decks[(size_t) left];
+    auto& R = *engine.decks[(size_t) right];
+
+    if (mods.isCommandDown())
     {
-        case 'Z': d1.post (C::cueDown); d1.post (C::cueUp); return true;
-        case 'X': d1.post (C::playToggle); return true;
-        case 'C': engine.toggleSync (0); return true;
-        case 'N': d2.post (C::cueDown); d2.post (C::cueUp); return true;
-        case 'M': d2.post (C::playToggle); return true;
-        case ',': engine.toggleSync (1); return true;
+        switch (code)
+        {
+            case 'F': libraryView.focusSearch(); return true;
+            case 'G': libraryView.showSuggestions(); return true;
+            case 'R': toggleRecording(); return true;
+            case 'M': showMixer = ! showMixer; resized(); return true;
+            case 'D': setDetached (! detached); return true;
+            case 'L': bigLibrary = ! bigLibrary; resized(); return true;
+            case '2': setDeckCount (2); return true;
+            case '4': setDeckCount (4); return true;
+            case ',': openSettings(); return true;
+            default: break;
+        }
+    }
+    if (code == juce::KeyPress::F11Key)
+    {
+        if (auto* w = findParentComponentOfClass<juce::ResizableWindow>()) w->setFullScreen (! w->isFullScreen());
+        return true;
+    }
+    if (code == juce::KeyPress::upKey) { libraryView.browse (-1); return true; }
+    if (code == juce::KeyPress::downKey) { libraryView.browse (1); return true; }
+    if (code == juce::KeyPress::pageUpKey) { libraryView.browse (-15); return true; }
+    if (code == juce::KeyPress::pageDownKey) { libraryView.browse (15); return true; }
+    if (code == juce::KeyPress::returnKey) { auto f = libraryView.selectedFile(); if (f.existsAsFile()) loadToDeck (pickFreeDeck(), f, false); return true; }
+    if (mods.isShiftDown() && (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey))
+    {
+        auto f = libraryView.selectedFile();
+        if (f.existsAsFile()) loadToDeck (code == juce::KeyPress::leftKey ? left : right, f, false);
+        return true;
+    }
+    if (mods.isCommandDown() || mods.isAltDown()) return false;
+
+    const bool shift = mods.isShiftDown();
+    auto hot = [shift] (Deck& d, int i) { d.post (shift ? C::hotDelete : C::hotDown, i); d.post (C::hotUp, i); };
+    switch (juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) code))
+    {
+        case 'Z': if (! cueKeyHeld[0]) { cueKeyHeld[0] = true; L.post (C::cueDown); } return true;
+        case 'X': L.post (C::playToggle); return true;
+        case 'C': engine.toggleSync (left); return true;
+        case 'A': L.post (C::fourBeatExit); return true;
+        case 'S': L.post (C::beatJump, 0, -4); return true;
+        case 'D': L.post (C::beatJump, 0, 4); return true;
+        case 'N': if (! cueKeyHeld[1]) { cueKeyHeld[1] = true; R.post (C::cueDown); } return true;
+        case 'M': R.post (C::playToggle); return true;
+        case ',': case '<': engine.toggleSync (right); return true;
+        case 'J': R.post (C::fourBeatExit); return true;
+        case 'K': R.post (C::beatJump, 0, -4); return true;
+        case 'L': R.post (C::beatJump, 0, 4); return true;
+        case '1': case '!': hot (L, 0); return true;
+        case '2': case '@': hot (L, 1); return true;
+        case '3': case '#': hot (L, 2); return true;
+        case '4': case '$': hot (L, 3); return true;
+        case '7': case '&': hot (R, 0); return true;
+        case '8': case '*': hot (R, 1); return true;
+        case '9': case '(': hot (R, 2); return true;
+        case '0': case ')': hot (R, 3); return true;
         default: break;
     }
-    if (k == juce::KeyPress::upKey) { libraryView.browse (-1); return true; }
-    if (k == juce::KeyPress::downKey) { libraryView.browse (1); return true; }
+    return false;
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    const int left = deckCount == 4 ? 0 : ctl.activeDeck[0].load();
+    const int right = deckCount == 4 ? 1 : ctl.activeDeck[1].load();
+    if (cueKeyHeld[0] && ! juce::KeyPress::isKeyCurrentlyDown ('Z') && ! juce::KeyPress::isKeyCurrentlyDown ('z'))
+    { cueKeyHeld[0] = false; engine.decks[(size_t) left]->post (Deck::Cmd::cueUp); }
+    if (cueKeyHeld[1] && ! juce::KeyPress::isKeyCurrentlyDown ('N') && ! juce::KeyPress::isKeyCurrentlyDown ('n'))
+    { cueKeyHeld[1] = false; engine.decks[(size_t) right]->post (Deck::Cmd::cueUp); }
     return false;
 }

@@ -46,6 +46,19 @@ namespace Theme
         return c[i & 7];
     }
 
+    /** Track colour tags (0 = none). */
+    inline juce::Colour trackColour (int i)
+    {
+        static const juce::Colour c[] { juce::Colour(), juce::Colour (0xffff5c9d), juce::Colour (0xffff3b3b), juce::Colour (0xffff9a1f), juce::Colour (0xffffe03b),
+                                        juce::Colour (0xff3bd65c), juce::Colour (0xff22d3ee), juce::Colour (0xff2f6bff), juce::Colour (0xffa05cff) };
+        return c[juce::jlimit (0, 8, i)];
+    }
+    inline const char* trackColourName (int i)
+    {
+        static const char* n[] { "None", "Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple" };
+        return n[juce::jlimit (0, 8, i)];
+    }
+
     inline juce::Font ui (float h, bool bold = false) { return juce::Font (juce::FontOptions (h, bold ? juce::Font::bold : juce::Font::plain)); }
     inline juce::Font mono (float h, bool bold = false)
     {

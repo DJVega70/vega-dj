@@ -14,6 +14,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool) override;
 
 private:
     void timerCallback() override;
@@ -48,6 +49,8 @@ private:
     struct BrowserHost : juce::Component, juce::DragAndDropContainer
     {
         void resized() override { if (auto* c = getChildComponent (0)) c->setBounds (getLocalBounds()); }
+        bool keyPressed (const juce::KeyPress& k) override { return onKey ? onKey (k) : false; }
+        std::function<bool (const juce::KeyPress&)> onKey;
     };
     struct BrowserWindow : juce::DocumentWindow
     {
@@ -59,6 +62,7 @@ private:
     BrowserHost browserHost;
     std::unique_ptr<BrowserWindow> browserWindow;
     bool detached = false;
+    std::array<bool, 2> cueKeyHeld { false, false };
     void setDetached (bool);
     std::array<juce::uint32, 4> noticeUntil {}, lastGrid {}, gridDirtyAt {};
 };
