@@ -39,6 +39,16 @@ void WaveformStack::paint (juce::Graphics& g)
     g.fillAll (Theme::bg);
     for (int lane = 0; lane < count; ++lane)
         drawLane (g, laneBounds (lane).reduced (0, 1), laneDecks[(size_t) lane]);
+    if (dropLane >= 0)
+    {
+        auto b = laneBounds (dropLane).toFloat().reduced (1.0f);
+        g.setColour (Theme::accent.withAlpha (0.18f));
+        g.fillRect (b);
+        g.setColour (Theme::accent);
+        g.drawRect (b, 2.0f);
+        g.setFont (Theme::ui (14.0f, true));
+        g.drawText ("LOAD TO DECK " + juce::String (laneDecks[(size_t) dropLane] + 1), b.toNearestInt(), juce::Justification::centred);
+    }
 }
 
 void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
@@ -59,6 +69,7 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
 
     if (t == nullptr || t->wLow.empty())
     {
+        if (dropLane >= 0 && laneDecks[(size_t) dropLane] == d) return;
         g.setColour (Theme::textFaint);
         g.setFont (Theme::ui (12.0f));
         g.drawText ("DECK " + juce::String (d + 1) + "  -  drop a track or press LOAD on the DDJ-1000", r, juce::Justification::centred);
@@ -643,13 +654,26 @@ void DeckView::mouseDown (const juce::MouseEvent& e)
             deck.post (Deck::Cmd::seekSeconds, 0, (e.x - overviewArea.getX()) / (double) overviewArea.getWidth() * t->lengthSeconds());
 }
 
+void DeckView::paintOverChildren (juce::Graphics& g)
+{
+    if (! dropHover) return;
+    g.setColour (Theme::accent.withAlpha (0.12f));
+    g.fillRect (getLocalBounds());
+    g.setColour (Theme::accent);
+    g.drawRect (getLocalBounds(), 2);
+    g.setFont (Theme::ui (16.0f, true));
+    g.drawText ("LOAD TO DECK " + juce::String (index + 1), getLocalBounds(), juce::Justification::centred);
+}
+
 void DeckView::filesDropped (const juce::StringArray& files, int, int)
 {
+    dropHover = false; repaint();
     if (files.size() > 0 && onLoadFile) onLoadFile (index, juce::File (files[0]));
 }
 
 void DeckView::itemDropped (const SourceDetails& s)
 {
+    dropHover = false; repaint();
     const juce::File f (s.description.toString());
     if (f.existsAsFile() && onLoadFile) onLoadFile (index, f);
 }

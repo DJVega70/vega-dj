@@ -154,6 +154,7 @@ MainComponent::MainComponent()
     library.analyseFormats = &engine.formats;
     if (! library.isScanning()) library.analyseAll (engine.formats);
     addAndMakeVisible (waves);
+    waves.onLoadFile = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     for (int i = 0; i < 4; ++i)
     {
         deckViews[(size_t) i] = std::make_unique<DeckView> (engine, ctl, i);

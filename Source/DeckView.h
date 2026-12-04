@@ -4,10 +4,32 @@
 #include "Engine.h"
 
 /** Scrolling, frequency-coloured waveforms for 2 or 4 decks, beat-aligned (track time scaled by tempo). */
-class WaveformStack : public juce::Component
+class WaveformStack : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
     explicit WaveformStack (Engine&);
+    std::function<void (int deck, const juce::File&)> onLoadFile;
+
+    // drop a track on a deck's waveform to load it
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragMove (const juce::StringArray&, int, int y) override { setDropLane (laneAt (y)); }
+    void fileDragExit (const juce::StringArray&) override { setDropLane (-1); }
+    void filesDropped (const juce::StringArray& files, int, int y) override
+    {
+        setDropLane (-1);
+        if (files.size() > 0 && onLoadFile) onLoadFile (laneDecks[(size_t) laneAt (y)], juce::File (files[0]));
+    }
+    bool isInterestedInDragSource (const SourceDetails&) override { return true; }
+    void itemDragMove (const SourceDetails& s) override { setDropLane (laneAt (s.localPosition.y)); }
+    void itemDragExit (const SourceDetails&) override { setDropLane (-1); }
+    void itemDropped (const SourceDetails& s) override
+    {
+        setDropLane (-1);
+        const juce::File f (s.description.toString());
+        if (f.existsAsFile() && onLoadFile) onLoadFile (laneDecks[(size_t) laneAt (s.localPosition.y)], f);
+    }
+    void setDropLane (int l) { if (l != dropLane) { dropLane = l; repaint(); } }
+    int dropLane = -1;
     void setDeckCount (int n) { count = n; repaint(); }
     std::array<int, 4> laneDecks { 0, 1, 2, 3 };
     void paint (juce::Graphics&) override;
@@ -43,9 +65,15 @@ public:
     juce::String notice;
 
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dropHover = false; repaint(); }
     void filesDropped (const juce::StringArray& files, int, int) override;
     bool isInterestedInDragSource (const SourceDetails&) override { return true; }
+    void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
     void itemDropped (const SourceDetails&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    bool dropHover = false;
 
 private:
     void layoutPads (juce::Rectangle<int>);
