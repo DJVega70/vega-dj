@@ -4,6 +4,8 @@
 #include "../Source/Stems.h"
 #include "../Source/Engine.h"
 #include "../Source/Looper.h"
+#include "../Source/VstRack.h"
+#include "../Source/LinkSync.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -398,6 +400,71 @@ int main (int argc, char** argv)
         check (lp.muted (0) && pk < 1.0e-3f, "press again mutes the layer");
         lp.clear (0); run (1);
         check (lp.state (0) == Looper::empty, "clear");
+    }
+
+    std::cout << "VST3 hosting" << std::endl;
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        VstRack rack;
+        rack.prepare (48000.0, 512);
+        juce::OwnedArray<juce::PluginDescription> found;
+        juce::VST3PluginFormat vst3;
+        vst3.findAllTypesForFile (found, VEGA_TEST_VST3);
+        check (found.size() == 1, "test VST3 found (" + juce::String (VEGA_TEST_VST3) + ")");
+        if (found.size() == 1)
+        {
+            juce::String err;
+            auto inst = rack.formats.createPluginInstance (*found[0], 48000.0, 512, err);
+            check (inst != nullptr, "VST3 instance created " + err);
+            rack.install (0, std::move (inst));
+            rack.units[0].target.store (2);              // channel 3
+            rack.units[0].on.store (true);
+            rack.setTransport (127.0, 16.0, true);
+            std::vector<float> L (512, 0.8f), R (512, -0.4f);
+            for (int t = 0; t < 5; ++t) rack.process (t, L.data(), R.data(), 512);   // hand-over happens here
+            std::fill (L.begin(), L.end(), 0.8f); std::fill (R.begin(), R.end(), -0.4f);
+            rack.process (0, L.data(), R.data(), 512);
+            check (std::abs (L[100] - 0.8f) < 1.0e-6f, "other channels untouched");
+            rack.process (2, L.data(), R.data(), 512);
+            check (std::abs (L[100] - 0.4f) < 1.0e-5f && std::abs (R[100] + 0.2f) < 1.0e-5f, "plug-in processes its channel (gain 0.5)");
+            auto* p = rack.instance (0);
+            const auto params = p != nullptr ? p->getParameters() : juce::Array<juce::AudioProcessorParameter*>();
+            const float hostBpm = params.size() > 0 ? params[0]->getValue() * 300.0f : 0.0f;
+            check (std::abs (hostBpm - 127.0f) < 0.5f, "plug-in sees the DJ tempo (" + juce::String (hostBpm, 1) + " BPM)");
+            rack.units[0].on.store (false);
+            std::fill (L.begin(), L.end(), 0.8f);
+            rack.process (2, L.data(), R.data(), 512);
+            rack.process (2, L.data(), R.data(), 512);
+            check (std::abs (L[100] - 0.8f) < 1.0e-5f, "unit off = dry");
+            auto state = rack.saveState();
+            check (state != nullptr && state->getChildElement (0)->getChildByName ("PLUGIN") != nullptr, "rack state saves the plug-in");
+            rack.unload (0);
+            rack.process (0, L.data(), R.data(), 512);
+            rack.releaseRetired();
+            check (rack.instance (0) == nullptr, "unload");
+        }
+    }
+
+    std::cout << "Ableton Link" << std::endl;
+    {
+        LinkSync a, b;
+        a.enable (true); b.enable (true);
+        int waited = 0;
+        while ((a.peers() == 0 || b.peers() == 0) && waited < 4000) { juce::Thread::sleep (50); waited += 50; }
+        if (a.peers() == 0)
+            std::cout << "  skip  no network for Link discovery here (" << waited << " ms)" << std::endl;
+        else
+        {
+            check (true, "two Link sessions see each other");
+            a.lead (128.0, 9.0, 0.0);
+            waited = 0;
+            while (std::abs (b.sessionAt (0.0).bpm - 128.0) > 0.01 && waited < 3000) { juce::Thread::sleep (50); waited += 50; }
+            const auto sb = b.sessionAt (0.0), sa = a.sessionAt (0.0);
+            check (std::abs (sb.bpm - 128.0) < 0.01, "our tempo reaches the other app (" + juce::String (sb.bpm, 2) + ")");
+            double d = std::fmod (sa.beat - sb.beat, 4.0); if (d > 2) d -= 4; if (d < -2) d += 4;
+            check (std::abs (d) < 0.05, "bars line up (" + juce::String (d, 3) + " beat)");
+        }
+        a.enable (false); b.enable (false);
     }
 
     std::cout << "Phrases" << std::endl;

@@ -21,6 +21,7 @@ void Engine::NullDriver::run()
             for (auto& b : engine.deckBuf) b.setSize (2, chunk);
             engine.masterBuf.setSize (2, chunk); engine.cueBuf.setSize (2, chunk); engine.samplerBuf.setSize (2, chunk); engine.loopSrc.setSize (2, chunk);
             engine.looper.prepare (48000.0);
+            engine.vst.prepare (48000.0, chunk);
             for (auto& d : engine.decks) d->prepare (48000.0, chunk);
             for (auto& c : engine.channels) { c.eq.prepare (48000.0); c.colorFx.prepare (48000.0); }
             engine.beatFx.prepare (48000.0, chunk);
@@ -91,6 +92,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     samplerBuf.setSize (2, chunk);
     loopSrc.setSize (2, chunk);
     looper.prepare (sampleRate);
+    vst.prepare (sampleRate, chunk);
     for (auto& d : decks) d->prepare (sampleRate, chunk);
     for (auto& c : channels) { c.eq.prepare (sampleRate); c.colorFx.prepare (sampleRate); }
     beatFx.prepare (sampleRate, chunk);
@@ -99,6 +101,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     limiter.setRelease (80.0f);
     load.reset (sampleRate, dev->getCurrentBufferSizeSamples());
     numOutputs.store (dev->getActiveOutputChannels().countNumberOfSetBits());
+    outLatency.store ((dev->getOutputLatencyInSamples() + dev->getCurrentBufferSizeSamples()) / sampleRate);
 }
 
 void Engine::audioDeviceStopped() { realDeviceRunning.store (false); }
@@ -195,6 +198,30 @@ SyncRef Engine::makeSyncRef()
         r.phraseBeat = b - std::floor (b / 32.0) * 32.0;
     }
     r.phraseSync = phraseSync.load();
+
+    // Ableton Link: our master deck leads the session, or the session is the reference when nothing here is playing
+    linkLeading.store (false);
+    if (link.isEnabled())
+    {
+        const double lat = realDeviceRunning.load() ? outLatency.load() : 0.0;
+        const bool sessionLeads = linkRole.load() == 1 || ! r.valid;
+        if (sessionLeads && link.peers() > 0)
+        {
+            const auto s = link.sessionAt (lat);
+            if (s.valid && s.bpm > 0)
+            {
+                r.valid = true;
+                r.bpm = s.bpm;
+                linkBpm.store (s.bpm);
+                r.phase = s.beat - std::floor (s.beat);
+                r.phraseBeat = s.beat - std::floor (s.beat / 32.0) * 32.0;
+                linkLeading.store (true);
+                syncMasterDeck.store (-1);
+            }
+        }
+        else if (r.valid && m >= 0)
+            link.lead (r.bpm, decks[(size_t) m]->beatPos.load(), lat);
+    }
     {
     }
     return r;
@@ -237,6 +264,11 @@ void Engine::processChunk (int n)
     auto* cL = cueBuf.getWritePointer (0);    auto* cR = cueBuf.getWritePointer (1);
 
     const auto ref = makeSyncRef();
+    {
+        const int sm = syncMasterDeck.load();
+        const double beatNow = sm >= 0 ? decks[(size_t) sm]->beatPos.load() : ref.phraseBeat;
+        vst.setTransport (ref.valid ? ref.bpm : 120.0, beatNow, ref.valid);
+    }
     const auto [gA, gB] = xfGains();
     const int bfCh = beatChannel.load();
     const auto bfType = (fx::BeatType) beatType.load();
@@ -297,6 +329,7 @@ void Engine::processChunk (int n)
         juce::FloatVectorOperations::multiply (R, g, n);
 
         if (bfCh == d) beatFx.process (L, R, n, bfType, bfBeats, bfLevel, bfOn && ! stemFx, deckBpm);
+        vst.process (d, L, R, n);
 
         float pk = 0;
         for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (L[i]), std::abs (R[i]));
@@ -357,6 +390,8 @@ void Engine::processChunk (int n)
         beatFx.process (mL, mR, n, bfType, bfBeats, bfLevel, bfOn, refBpm);
     else if (bfCh == 5 || (bfCh == 4 && hardwareMasterFx.load()))
         beatFx.process (mL, mR, n, bfType, bfBeats, bfLevel, false, refBpm);   // keep tails ringing out
+
+    vst.process (VstRack::master, mL, mR, n);
 
     const float mv = masterVol.load();
     juce::FloatVectorOperations::multiply (mL, mv, n);

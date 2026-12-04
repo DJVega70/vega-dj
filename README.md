@@ -60,6 +60,10 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - **Fluid Beatgrid**: tracks with a live drummer get a grid that follows the drift instead of a straight line. The deck shows the BPM with a "~" and the current tempo, and SYNC follows it beat by beat. Nudging the grid tempo (SHIFT + jog) turns it back into a constant grid. On by default (Settings > BEAT GRIDS); it applies to tracks analysed from then on.
 - **Pre-Trigger** (Settings > HOT CUES WHILE PLAYING): hot cues pressed during playback can wait for the next beat or bar, then jump with the beat kept. The pad blinks while it waits.
 
+**Ableton Link and VST effects**
+- **LINK** (top bar): tempo and bar sync with Ableton Live, FL Studio, Traktor, rekordbox, phone apps and anything else with Link on the same network. The key shows how many apps are connected. By default your master deck leads the session while it plays; when nothing is playing, SYNC decks follow the session. Settings > ABLETON LINK can make the session always lead.
+- **VST FX** (top bar): two VST3 effect units. Pick a plug-in, put it on CH1-CH4 (after the fader) or on the master, switch it ON and press EDIT for its window. Plug-ins get the master tempo and beat, so synced delays stay in time. The first open scans the standard VST3 folder; "Add folder..." scans other places. The units and their settings come back next time.
+
 **Library**
 - Playlists and crates: drag tracks (several at once) onto them, or right-click > Add to playlist. Delete removes tracks from a playlist.
 - Album art (embedded in MP3 / FLAC, or cover.jpg / folder.jpg) in the browser and the deck headers.

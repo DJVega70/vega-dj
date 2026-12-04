@@ -9,3 +9,11 @@ Because Rubber Band and JUCE are used under the GPL, Vega Productions DJ is dist
 
 Pioneer DJ, DDJ-1000 and rekordbox are trademarks of AlphaTheta Corporation. djay is a trademark of Algoriddim GmbH.
 Vega Productions DJ is an independent project and is not affiliated with either company.
+
+## Ableton Link
+https://github.com/Ableton/link (Link-4.1.1), GNU GPL v2 or later. Copyright Ableton AG. Bundles asio standalone (Boost Software License 1.0).
+Ableton Link and the Link logo are trademarks of Ableton AG.
+
+## VST3 hosting
+Uses JUCE's VST3 hosting and the VST3 SDK headers included with JUCE (Steinberg Media Technologies GmbH, under the SDK's own licence).
+VST is a registered trademark of Steinberg Media Technologies GmbH.

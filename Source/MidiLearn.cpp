@@ -74,6 +74,9 @@ const std::vector<MidiLearn::Action>& MidiLearn::actions()
         a.push_back ({ "app.record", "Record on / off" });
         for (int l = 1; l <= 4; ++l) a.push_back ({ "app.looper" + juce::String (l), "Looper layer " + juce::String (l) + " (record / mute)" });
         a.push_back ({ "app.looperClear", "Looper clear all" });
+        a.push_back ({ "app.link", "Ableton Link on / off" });
+        a.push_back ({ "app.vst1", "VST FX 1 on / off" });
+        a.push_back ({ "app.vst2", "VST FX 2 on / off" });
         return a;
     }();
     return list;

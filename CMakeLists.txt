@@ -31,6 +31,25 @@ if (MSVC)
     target_compile_definitions(rubberband_single PRIVATE _USE_MATH_DEFINES NOMINMAX)
 endif()
 
+# Ableton Link (GPLv2+) - tempo / beat sync over the network. Built into its own library (no JUCE headers next to asio).
+if (DEFINED LINK_DIR)
+    set(link_SOURCE_DIR ${LINK_DIR})
+else()
+    FetchContent_Declare(link GIT_REPOSITORY https://github.com/Ableton/link.git GIT_TAG Link-4.1.1
+                         GIT_SHALLOW TRUE GIT_SUBMODULES "modules/asio-standalone")
+    FetchContent_Populate(link)
+endif()
+include(${link_SOURCE_DIR}/AbletonLinkConfig.cmake)
+add_library(vega_link STATIC Source/LinkSync.cpp)
+target_link_libraries(vega_link PUBLIC Ableton::Link)
+if (WIN32)
+    target_compile_definitions(vega_link PRIVATE _WIN32_WINNT=0x0601 NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(vega_link PUBLIC ws2_32 iphlpapi)
+    if (MSVC)
+        target_compile_options(vega_link PRIVATE /bigobj /EHsc)
+    endif()
+endif()
+
 option(VEGA_ASIO "Build with ASIO support (needs ASIO_SDK_DIR)" OFF)
 
 juce_add_gui_app(VegaDJ
@@ -54,12 +73,13 @@ target_sources(VegaDJ PRIVATE
     Source/LibraryView.cpp
     Source/MainComponent.cpp
     Source/Stems.cpp
-    Source/Automix.cpp Source/Looper.cpp
+    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp
     Source/MidiLearn.cpp)
 
 target_compile_definitions(VegaDJ PRIVATE
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
+    JUCE_PLUGINHOST_VST3=1
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_USE_FLAC=1
     JUCE_USE_OGGVORBIS=1
@@ -74,10 +94,12 @@ endif()
 
 target_link_libraries(VegaDJ PRIVATE
     rubberband_single
+    vega_link
     juce::juce_audio_basics
     juce::juce_audio_devices
     juce::juce_audio_formats
     juce::juce_audio_utils
+    juce::juce_audio_processors
     juce::juce_dsp
     juce::juce_gui_extra
     juce::juce_recommended_config_flags
@@ -142,8 +164,22 @@ endif()
 option(VEGA_TESTS "Build the engine self-test" OFF)
 if (VEGA_TESTS)
     juce_add_console_app(VegaDJTest PRODUCT_NAME "VegaDJTest")
-    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/Stems.cpp Source/StemSeparator.cpp)
-    target_compile_definitions(VegaDJTest PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
-    target_link_libraries(VegaDJTest PRIVATE rubberband_single vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
-                          juce::juce_dsp juce::juce_recommended_config_flags)
+    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Stems.cpp Source/StemSeparator.cpp)
+    target_compile_definitions(VegaDJTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
+    target_link_libraries(VegaDJTest PRIVATE rubberband_single vega_link vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
+                          juce::juce_dsp juce::juce_audio_processors juce::juce_recommended_config_flags)
+    # tiny VST3 the self-test hosts
+    juce_add_plugin(VegaTestGain
+        PRODUCT_NAME "Vega Test Gain"
+        COMPANY_NAME "Vega Productions"
+        BUNDLE_ID com.vegaproductions.testgain
+        PLUGIN_MANUFACTURER_CODE Vega
+        PLUGIN_CODE VtGn
+        FORMATS VST3
+        IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE)
+    target_sources(VegaTestGain PRIVATE tests/TestGainPlugin.cpp)
+    target_compile_definitions(VegaTestGain PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(VegaTestGain PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+    add_dependencies(VegaDJTest VegaTestGain_VST3)
+    target_compile_definitions(VegaDJTest PRIVATE VEGA_TEST_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:VegaTestGain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 endif()

@@ -26,6 +26,10 @@ private:
     void setDeckCount (int);
     void openSettings();
     void openMidiLearn();
+    void openVstRack();
+    void scanPlugins (std::function<void()> then);
+    void openPluginEditor (int unit);
+    juce::File pluginListFile();
     void appAction (const juce::String&, float);
     void toggleRecording();
     void saveCues (int deck);
@@ -42,6 +46,9 @@ private:
     void prepareStems (const juce::File&, bool urgent);
     void loadStemsFor (int deck);
     juce::String stemText (int deck) const;
+    VstRack& vstRack { engine.vst };
+    std::unique_ptr<juce::DocumentWindow> rackWindow;
+    std::array<std::unique_ptr<juce::DocumentWindow>, VstRack::numUnits> editorWindows;
     MidiLearn midiLearn { engine };
     Ddj1000 ctl { engine };
     AutoMixer automix { engine };
@@ -52,7 +59,7 @@ private:
     LibraryView libraryView { library, engine };
     SamplerView samplerView { engine };
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
-            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green }, fusionKey { "XF FUSION", Theme::green }, fxStemKey { "FX: WHOLE", Theme::accent };
+            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green }, fusionKey { "XF FUSION", Theme::green }, fxStemKey { "FX: WHOLE", Theme::accent }, linkKey { "LINK", Theme::green }, vstKey { "VST FX", Theme::accent };
     juce::ThreadPool pool { 2 };
     juce::VBlankAttachment vblank;
     int deckCount = 2;

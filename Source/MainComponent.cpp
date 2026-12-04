@@ -45,6 +45,11 @@ namespace
             fluidToggle.setToggleState (analysis::fluidBeatgrids.load(), juce::dontSendNotification);
             fluidToggle.onClick = [this] { analysis::fluidBeatgrids.store (fluidToggle.getToggleState()); props.setValue ("fluidGrids", fluidToggle.getToggleState()); };
             addAndMakeVisible (fluidToggle);
+            linkRole.addItem ("A playing deck leads (Link follows Vega)", 1);
+            linkRole.addItem ("Link always leads (decks follow the session)", 2);
+            linkRole.setSelectedId (engine.linkRole.load() + 1, juce::dontSendNotification);
+            linkRole.onChange = [this] { engine.linkRole.store (linkRole.getSelectedId() - 1); props.setValue ("linkRole", engine.linkRole.load()); };
+            addAndMakeVisible (linkRole);
             for (auto* cb : { &routing, &jog, &curve, &trigger }) addAndMakeVisible (*cb);
 
             autoStemsToggle.setButtonText ("Prepare stems automatically when a track is loaded");
@@ -93,6 +98,10 @@ namespace
             fluidToggle.setBounds (gridCard.reduced (10, 0).withTop (gridCard.getY() + titleH + 2).withHeight (26));
             y = trigCard.getBottom() + cardGap;
 
+            linkCard = { pad, y, w - 2 * pad, titleH + 44 };
+            linkRole.setBounds (linkCard.reduced (14, 0).withTop (linkCard.getY() + titleH + 4).withHeight (28).withWidth (420));
+            y = linkCard.getBottom() + cardGap;
+
             stemsCard = { pad, y, w - 2 * pad, titleH + 64 };
             autoStemsToggle.setBounds (stemsCard.getX() + 10, stemsCard.getY() + titleH + 2, 420, 24);
             clearStems.setBounds (stemsCard.getRight() - 160, stemsCard.getY() + titleH + 2, 146, 24);
@@ -140,6 +149,11 @@ namespace
             g.setColour (Theme::textDim);
             g.setFont (Theme::ui (10.5f));
             g.drawText ("Applies to tracks analysed from now on", gridCard.getX() + 14, gridCard.getBottom() - 26, gridCard.getWidth() - 28, 18, juce::Justification::centredLeft, true);
+            card (g, linkCard, "ABLETON LINK  (top bar LINK key)");
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (10.5f));
+            g.drawText (engine.link.isEnabled() ? juce::String (engine.link.peers()) + " app(s) connected on the network" : "Link is off",
+                        linkCard.getX() + 450, linkCard.getY() + titleH + 4, linkCard.getWidth() - 464, 28, juce::Justification::centredLeft, true);
             card (g, stemsCard, "STEMS");
             g.setColour (Theme::textDim);
             g.setFont (Theme::ui (10.5f));
@@ -190,7 +204,8 @@ namespace
         StemManager& stems;
         bool& autoStems;
         juce::ToggleButton autoStemsToggle, fluidToggle;
-        juce::ComboBox trigger;
+        juce::ComboBox trigger, linkRole;
+        juce::Rectangle<int> linkCard;
         juce::Rectangle<int> trigCard, gridCard;
         juce::TextButton midiLearnButton;
         std::function<void()> openLearn;
@@ -300,11 +315,20 @@ MainComponent::MainComponent()
     fusionKey.onDown = [this] { appAction ("app.fusion", 1.0f); };
     fxStemKey.isOn = [this] { return engine.beatStem.load() >= 0; };
     fxStemKey.onDown = [this] { appAction ("app.fxStem", 1.0f); };
-    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey, &fusionKey, &fxStemKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
+    linkKey.isOn = [this] { return engine.link.isEnabled(); };
+    linkKey.onDown = [this] { appAction ("app.link", 1.0f); };
+    vstKey.isOn = [this] { return vstRack.anyOn(); };
+    vstKey.onDown = [this] { openVstRack(); };
+    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey, &fusionKey, &fxStemKey, &linkKey, &vstKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
     engine.phraseSync.store (p->getBoolValue ("phraseSync", false));
     engine.xfFusion.store (p->getBoolValue ("xfFusion", false));
+    engine.linkRole.store (p->getIntValue ("linkRole", 0));
+    engine.link.enable (p->getBoolValue ("linkOn", false));
+    vstRack.onUnitChanging = [this] (int u) { editorWindows[(size_t) u].reset(); };
+    if (auto xml = juce::parseXML (pluginListFile())) vstRack.known.recreateFromXml (*xml);
+    if (auto xml = p->getXmlValue ("vstRack")) vstRack.restoreState (*xml);
     setDeckCount (p->getIntValue ("decks", 2));
     if (p->getBoolValue ("browserDetached", false))
         juce::MessageManager::callAsync ([this] { setDetached (true); });
@@ -316,6 +340,9 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    if (auto x = vstRack.saveState()) props.getUserSettings()->setValue ("vstRack", x.get());
+    for (auto& w : editorWindows) w.reset();
+    rackWindow.reset();
     stems.removeChangeListener (this);
     if (detached && browserWindow != nullptr)
         props.getUserSettings()->setValue ("browserWindow", browserWindow->getWindowStateAsString());
@@ -463,6 +490,12 @@ void MainComponent::appAction (const juce::String& a, float v)
     else if (a == "app.record") toggleRecording();
     else if (a.startsWith ("app.looper") && a != "app.looperClear") engine.looper.press (a.getTrailingIntValue() - 1);
     else if (a == "app.looperClear") engine.looper.clearAll();
+    else if (a == "app.link")
+    {
+        engine.link.enable (! engine.link.isEnabled());
+        props.getUserSettings()->setValue ("linkOn", engine.link.isEnabled());
+    }
+    else if (a == "app.vst1" || a == "app.vst2") vstRack.toggle (a.getTrailingIntValue() - 1);
     else if (a == "app.fusion")
     {
         engine.xfFusion.store (! engine.xfFusion.load());
@@ -673,6 +706,202 @@ void MainComponent::toggleRecording()
     engine.startRecording (f);
 }
 
+juce::File MainComponent::pluginListFile()
+{
+    return props.getUserSettings()->getFile().getSiblingFile ("vst3-plugins.xml");
+}
+
+void MainComponent::scanPlugins (std::function<void()> then)
+{
+    struct Scan : juce::ThreadWithProgressWindow
+    {
+        Scan (VstRack& r, juce::StringArray f) : juce::ThreadWithProgressWindow ("Scanning VST3 plug-ins...", true, true), rack (r), folders (std::move (f)) {}
+        void run() override
+        {
+            rack.scan (folders, [this] (float p, const juce::String& file)
+            {
+                setProgress (p);
+                setStatusMessage (juce::File (file).getFileName());
+                return ! threadShouldExit();
+            });
+        }
+        void threadComplete (bool) override { if (done) done(); }
+        VstRack& rack;
+        juce::StringArray folders;
+        std::function<void()> done;
+    };
+    auto folders = juce::StringArray::fromTokens (props.getUserSettings()->getValue ("vstFolders"), ";", {});
+    auto* s = new Scan (vstRack, folders);
+    s->done = [this, s, then]
+    {
+        if (auto xml = vstRack.known.createXml()) xml->writeTo (pluginListFile());
+        juce::MessageManager::callAsync ([s] { delete s; });
+        if (then) then();
+    };
+    s->launchThread();
+}
+
+void MainComponent::openPluginEditor (int unit)
+{
+    auto* p = vstRack.instance (unit);
+    if (p == nullptr) return;
+    auto& w = editorWindows[(size_t) unit];
+    if (w != nullptr) { w->toFront (true); return; }
+    struct EditorWindow : juce::DocumentWindow
+    {
+        EditorWindow (const juce::String& title, std::function<void()> c)
+            : juce::DocumentWindow (title, Theme::panel, juce::DocumentWindow::closeButton), onClose (std::move (c)) {}
+        void closeButtonPressed() override { if (onClose) juce::MessageManager::callAsync (onClose); }
+        std::function<void()> onClose;
+    };
+    w = std::make_unique<EditorWindow> ("VST FX " + juce::String (unit + 1) + " - " + p->getName(),
+                                        [this, unit] { editorWindows[(size_t) unit].reset(); });
+    w->setUsingNativeTitleBar (true);
+    juce::AudioProcessorEditor* ed = p->hasEditor() ? p->createEditorIfNeeded() : nullptr;
+    if (ed == nullptr) ed = new juce::GenericAudioProcessorEditor (*p);
+    w->setContentOwned (ed, true);
+    w->setResizable (ed->isResizable(), false);
+    w->centreWithSize (w->getWidth(), w->getHeight());
+    w->setVisible (true);
+}
+
+void MainComponent::openVstRack()
+{
+    if (rackWindow != nullptr) { rackWindow->toFront (true); return; }
+    struct RackView : juce::Component, private juce::Timer
+    {
+        RackView (MainComponent& m) : main (m), rack (m.vstRack)
+        {
+            for (int u = 0; u < VstRack::numUnits; ++u)
+            {
+                auto& r = rows[(size_t) u];
+                r.plugin.onClick = [this, u] { choose (u); };
+                for (auto* n : { "CH1", "CH2", "CH3", "CH4", "MASTER" }) r.target.addItem (n, r.target.getNumItems() + 1);
+                r.target.setSelectedId (rack.units[(size_t) u].target.load() + 1, juce::dontSendNotification);
+                r.target.onChange = [this, u] { rack.units[(size_t) u].target.store (rows[(size_t) u].target.getSelectedId() - 1); };
+                r.on = std::make_unique<ui::Key> ("ON", Theme::green);
+                r.on->isOn = [this, u] { return rack.units[(size_t) u].on.load() && rack.instance (u) != nullptr; };
+                r.on->onDown = [this, u] { if (rack.instance (u) != nullptr) rack.toggle (u); };
+                r.edit.setButtonText ("EDIT");
+                r.edit.onClick = [this, u] { main.openPluginEditor (u); };
+                r.remove.setButtonText ("REMOVE");
+                r.remove.onClick = [this, u] { rack.unload (u); refresh(); };
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &r.plugin, &r.target, r.on.get(), &r.edit, &r.remove }) addAndMakeVisible (c);
+            }
+            scan.setButtonText ("Scan for VST3 plug-ins");
+            scan.onClick = [this] { main.scanPlugins ([this] { refresh(); }); };
+            folder.setButtonText ("Add folder...");
+            folder.onClick = [this]
+            {
+                chooser = std::make_unique<juce::FileChooser> ("Folder with VST3 plug-ins");
+                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
+                {
+                    if (! fc.getResult().isDirectory()) return;
+                    auto* p = main.props.getUserSettings();
+                    auto f = juce::StringArray::fromTokens (p->getValue ("vstFolders"), ";", {});
+                    f.addIfNotAlreadyThere (fc.getResult().getFullPathName());
+                    f.removeEmptyStrings();
+                    p->setValue ("vstFolders", f.joinIntoString (";"));
+                    main.scanPlugins ([this] { refresh(); });
+                });
+            };
+            addAndMakeVisible (scan); addAndMakeVisible (folder);
+            setSize (640, 60 + VstRack::numUnits * 44 + 56);
+            refresh();
+            startTimerHz (4);
+        }
+        void timerCallback() override { refresh(); }
+        void refresh()
+        {
+            for (int u = 0; u < VstRack::numUnits; ++u)
+            {
+                auto& r = rows[(size_t) u];
+                const auto n = rack.name (u);
+                r.plugin.setButtonText (n.isNotEmpty() ? n : "Choose plug-in...");
+                r.edit.setEnabled (n.isNotEmpty()); r.remove.setEnabled (n.isNotEmpty());
+                r.on->repaint();
+            }
+            repaint();
+        }
+        void choose (int u)
+        {
+            juce::PopupMenu m;
+            auto types = rack.known.getTypes();
+            std::sort (types.begin(), types.end(), [] (const auto& a, const auto& b) { return a.manufacturerName + a.name < b.manufacturerName + b.name; });
+            std::map<juce::String, juce::PopupMenu> byMaker;
+            int id = 1;
+            for (auto& t : types) { if (! t.isInstrument) byMaker[t.manufacturerName].addItem (id, t.name); ++id; }
+            for (auto& [maker, sub] : byMaker) m.addSubMenu (maker.isNotEmpty() ? maker : juce::String ("Other"), sub);
+            if (byMaker.empty()) m.addItem (-1, "No plug-ins yet - press Scan for VST3 plug-ins", false);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&rows[(size_t) u].plugin), [this, u, types] (int r)
+            {
+                if (r <= 0 || r > types.size()) return;
+                rack.load (u, types.getReference (r - 1), [this] (const juce::String& err)
+                {
+                    if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "VST FX", err);
+                    refresh();
+                });
+            });
+        }
+        void resized() override
+        {
+            auto a = getLocalBounds().reduced (16);
+            a.removeFromTop (28);
+            for (auto& r : rows)
+            {
+                auto row = a.removeFromTop (34);
+                row.removeFromLeft (70);
+                r.remove.setBounds (row.removeFromRight (74).reduced (0, 3)); row.removeFromRight (6);
+                r.edit.setBounds (row.removeFromRight (56).reduced (0, 3)); row.removeFromRight (6);
+                r.on->setBounds (row.removeFromRight (44).reduced (0, 3)); row.removeFromRight (6);
+                r.target.setBounds (row.removeFromRight (92).reduced (0, 3)); row.removeFromRight (6);
+                r.plugin.setBounds (row.reduced (0, 3));
+                a.removeFromTop (10);
+            }
+            auto f = getLocalBounds().reduced (16).removeFromBottom (30);
+            scan.setBounds (f.removeFromLeft (190)); f.removeFromLeft (8);
+            folder.setBounds (f.removeFromLeft (120));
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (Theme::panel);
+            auto a = getLocalBounds().reduced (16);
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (11.0f, true));
+            g.drawText ("VST3 EFFECTS  -  each unit runs on a channel (after the fader) or on the master, in time with the master tempo",
+                        a.removeFromTop (20), juce::Justification::centredLeft, true);
+            a.removeFromTop (8);
+            for (int u = 0; u < VstRack::numUnits; ++u)
+            {
+                g.setColour (Theme::text);
+                g.drawText ("FX " + juce::String (u + 1), a.removeFromTop (34).removeFromLeft (64), juce::Justification::centredLeft);
+                a.removeFromTop (10);
+            }
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (10.5f));
+            g.drawText (juce::String (rack.known.getNumTypes()) + " plug-ins known", getLocalBounds().reduced (16).removeFromBottom (30), juce::Justification::centredRight);
+        }
+        struct Row { juce::TextButton plugin, edit, remove; juce::ComboBox target; std::unique_ptr<ui::Key> on; };
+        MainComponent& main;
+        VstRack& rack;
+        std::array<Row, VstRack::numUnits> rows;
+        juce::TextButton scan, folder;
+        std::unique_ptr<juce::FileChooser> chooser;
+    };
+    struct RackWindow : juce::DocumentWindow
+    {
+        RackWindow (std::function<void()> c) : juce::DocumentWindow ("Vega Productions DJ - VST FX", Theme::panel, juce::DocumentWindow::closeButton), onClose (std::move (c)) {}
+        void closeButtonPressed() override { if (onClose) juce::MessageManager::callAsync (onClose); }
+        std::function<void()> onClose;
+    };
+    rackWindow = std::make_unique<RackWindow> ([this] { rackWindow.reset(); });
+    rackWindow->setUsingNativeTitleBar (true);
+    rackWindow->setContentOwned (new RackView (*this), true);
+    rackWindow->centreWithSize (rackWindow->getWidth(), rackWindow->getHeight());
+    rackWindow->setVisible (true);
+    if (vstRack.known.getNumTypes() == 0) scanPlugins ({});
+}
+
 void MainComponent::openSettings()
 {
     juce::DialogWindow::LaunchOptions o;
@@ -690,6 +919,12 @@ void MainComponent::openSettings()
 void MainComponent::timerCallback()
 {
     engine.releaseRetired();
+    vstRack.releaseRetired();
+    {
+        const int peers = engine.link.isEnabled() ? engine.link.peers() : 0;
+        const juce::String lt = peers > 0 ? "LINK " + juce::String (peers) : "LINK";
+        if (linkKey.text != lt) { linkKey.text = lt; linkKey.repaint(); }
+    }
     for (int d = 0; d < 4; ++d)
     {
         const auto gc = engine.decks[(size_t) d]->gridCounter.load();
@@ -744,7 +979,9 @@ void MainComponent::resized()
         phraseKey.setBounds (t.removeFromRight (90)); t.removeFromRight (4);
         automixKey.setBounds (t.removeFromRight (70)); t.removeFromRight (4);
         fxStemKey.setBounds (t.removeFromRight (76)); t.removeFromRight (4);
-        fusionKey.setBounds (t.removeFromRight (74));
+        fusionKey.setBounds (t.removeFromRight (74)); t.removeFromRight (4);
+        vstKey.setBounds (t.removeFromRight (56)); t.removeFromRight (4);
+        linkKey.setBounds (t.removeFromRight (64));
     }
     const bool libHere = ! detached;
     const bool big = bigLibrary && libHere;
@@ -810,7 +1047,7 @@ void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int>
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::bg);
-    auto t = topBar.reduced (12, 0).withRight (fusionKey.getX() - 12);
+    auto t = topBar.reduced (12, 0).withRight (linkKey.getX() - 12);
     g.setColour (Theme::panel);
     g.fillRect (topBar);
     g.setColour (Theme::line);
@@ -830,7 +1067,8 @@ void MainComponent::paint (juce::Graphics& g)
     const int m = engine.syncMasterDeck.load();
     g.setFont (Theme::mono (12.5f, true));
     g.setColour (m >= 0 ? Theme::text : Theme::textDim);
-    g.drawText (m >= 0 ? juce::String (engine.decks[(size_t) m]->effBpm.load(), 1) + " BPM" : "--- BPM", t.removeFromLeft (110), juce::Justification::centredLeft);
+    g.drawText (engine.linkLeading.load() ? juce::String (engine.linkBpm.load(), 1) + " LINK"
+                : m >= 0 ? juce::String (engine.decks[(size_t) m]->effBpm.load(), 1) + " BPM" : "--- BPM", t.removeFromLeft (110), juce::Justification::centredLeft);
 
     // controller
     const bool on = ctl.connected.load();

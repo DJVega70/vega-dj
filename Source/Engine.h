@@ -1,6 +1,8 @@
 #pragma once
 #include "Deck.h"
 #include "Looper.h"
+#include "LinkSync.h"
+#include "VstRack.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -63,6 +65,12 @@ public:
     std::atomic<bool> phraseSync { false };
     std::atomic<int> numOutputs { 0 };
 
+    // Ableton Link
+    LinkSync link;
+    VstRack vst;
+    std::atomic<int> linkRole { 0 };        // 0: a playing deck leads the session, otherwise the session leads; 1: the session always leads
+    std::atomic<bool> linkLeading { false };
+    std::atomic<double> linkBpm { 0.0 }; // published: Link is the sync reference right now
     std::array<SamplerSlot, 16> sampler;
     Looper looper;
     bool loadSample (int slot, const juce::File&);
@@ -92,6 +100,7 @@ private:
     std::pair<float, float> xfGains() const;
 
     double sampleRate = 48000.0;
+    std::atomic<double> outLatency { 0.0 };   // seconds from processing to the speakers
     static constexpr int chunk = 512;
     juce::AudioBuffer<float> deckBuf[4], masterBuf, cueBuf, samplerBuf, loopSrc;
     fx::BeatFx beatFx;
