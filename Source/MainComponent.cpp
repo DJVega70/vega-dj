@@ -187,7 +187,11 @@ namespace
                 const double ms = 1000.0 * dev->getCurrentBufferSizeSamples() / juce::jmax (1.0, dev->getCurrentSampleRate());
                 txt = "Latency " + juce::String (ms, 1) + " ms  -  " + juce::String (engine.numOutputs.load()) + " outputs";
                 if (ms > 12.0) { txt += "   |   Lower the buffer to 256 samples or less for tight scratching and cueing"; c = Theme::yellow; }
-                if (! dev->getName().containsIgnoreCase ("DDJ")) { txt += "   |   Tip: choose ASIO > Pioneer DDJ-1000"; }
+                txt += "  -  CPU " + juce::String ((int) (engine.cpu.load() * 100)) + "%";
+                if (const int f = engine.oversampleLog2.load(); f > 0)
+                    txt += "   |   Mixing at " + juce::String (engine.getSampleRate() / 1000.0, 1) + " kHz, sent to the device at "
+                         + juce::String (dev->getCurrentSampleRate() / 1000.0, 1) + " kHz (x" + juce::String (1 << f) + ")";
+                else if (! dev->getName().containsIgnoreCase ("DDJ")) { txt += "   |   Tip: choose ASIO > Pioneer DDJ-1000"; }
             }
             else { txt = "No audio device open"; c = Theme::red; }
             g.setColour (c);

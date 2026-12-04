@@ -106,6 +106,32 @@ static juce::File makeDriftTrack (double bpm0, double bpm1, double seconds, std:
     return f;
 }
 
+/** Pretend audio device (e.g. a 384 kHz DAC) for driving Engine's callback directly. */
+struct FakeDevice : juce::AudioIODevice
+{
+    FakeDevice (double r, int b) : juce::AudioIODevice ("Fake", "Fake"), rate (r), block (b) {}
+    juce::StringArray getOutputChannelNames() override { return { "1", "2", "3", "4" }; }
+    juce::StringArray getInputChannelNames() override { return {}; }
+    juce::Array<double> getAvailableSampleRates() override { return { rate }; }
+    juce::Array<int> getAvailableBufferSizes() override { return { block }; }
+    int getDefaultBufferSize() override { return block; }
+    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+    void close() override {}
+    bool isOpen() override { return true; }
+    void start (juce::AudioIODeviceCallback*) override {}
+    void stop() override {}
+    bool isPlaying() override { return true; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return block; }
+    double getCurrentSampleRate() override { return rate; }
+    int getCurrentBitDepth() override { return 32; }
+    juce::BigInteger getActiveOutputChannels() const override { juce::BigInteger b; b.setRange (0, 4, true); return b; }
+    juce::BigInteger getActiveInputChannels() const override { return {}; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override { return 0; }
+    double rate; int block;
+};
+
 static double renderSeconds (Deck& d, double seconds, const SyncRef& ref, float* rmsOut = nullptr)
 {
     std::vector<float> L (512), R (512);
@@ -400,6 +426,47 @@ int main (int argc, char** argv)
             if (hq) check (score > 0.9, "HIGH key lock keeps kicks tight (" + juce::String (score, 3) + ", 1.0 = untouched)");
         }
         Deck::highQualityStretch.store (true);
+    }
+
+    std::cout << "High sample-rate devices" << std::endl;
+    {
+        auto ts = std::make_shared<Track>();
+        ts->sampleRate = 44100.0; ts->numFrames = (juce::int64) (44100 * 20); ts->bpm = 120; ts->firstBeat = 0;
+        ts->audio.setSize (2, (int) ts->numFrames);
+        for (int i = 0; i < (int) ts->numFrames; ++i) { const float x = 0.4f * (float) std::sin (2 * juce::MathConstants<double>::pi * 1000.0 * i / 44100.0); ts->audio.setSample (0, i, x); ts->audio.setSample (1, i, x); }
+        for (auto [rate, block] : { std::pair<double, int> { 384000.0, 4096 }, { 192000.0, 1000 }, { 48000.0, 256 } })
+        {
+            Engine eng;
+            FakeDevice fd (rate, block);
+            eng.audioDeviceAboutToStart (&fd);
+            eng.decks[0]->load (ts);
+            std::vector<float> c0 (block), c1 (block), c2 (block), c3 (block);
+            float* outs[4] { c0.data(), c1.data(), c2.data(), c3.data() };
+            juce::AudioIODeviceCallbackContext ctx;
+            eng.audioDeviceIOCallbackWithContext (nullptr, 0, outs, 4, block, ctx);
+            eng.decks[0]->post (Deck::Cmd::play);
+            std::vector<float> rec;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            const int calls = (int) (3.0 * rate / block);
+            for (int c = 0; c < calls; ++c) { eng.audioDeviceIOCallbackWithContext (nullptr, 0, outs, 4, block, ctx); if (c > calls / 2) rec.insert (rec.end(), c0.begin(), c0.end()); }
+            const double cpu = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0 / 3.0;
+            // a clean 1 kHz tone at the device rate: fit it, measure what's left; and no clicks
+            double ss = 0, cc = 0, sc = 0, ys = 0, yc = 0, yy = 0, jump = 0;
+            for (size_t i = 0; i < rec.size(); ++i)
+            {
+                const double w = 2 * juce::MathConstants<double>::pi * 1000.0 * (double) i / rate, sn = std::sin (w), cs = std::cos (w), y = rec[i];
+                ss += sn * sn; cc += cs * cs; sc += sn * cs; ys += y * sn; yc += y * cs; yy += y * y;
+                if (i > 1) jump = juce::jmax (jump, (double) std::abs (rec[i] - 2 * rec[i - 1] + rec[i - 2]));
+            }
+            const double det = ss * cc - sc * sc, a = (ys * cc - yc * sc) / det, b2 = (yc * ss - ys * sc) / det;
+            const double resid = juce::jmax (1.0e-12, yy - a * ys - b2 * yc), snr = 10.0 * std::log10 ((yy - resid) / resid);
+            const double maxStep = 0.4 * std::pow (2 * juce::MathConstants<double>::pi * 1000.0 / rate, 2.0) * 4.0;   // a clean sine's 2nd difference, with margin
+            std::cout << "        " << rate / 1000.0 << " kHz, block " << block << ": engine at " << eng.getSampleRate() / 1000.0 << " kHz, tone "
+                      << juce::String (snr, 1) << " dB clean, CPU " << juce::String (cpu * 100.0, 1) << " %" << std::endl;
+            check (snr > 40.0 && jump < juce::jmax (maxStep, 0.02), juce::String (rate / 1000.0) + " kHz device: clean, glitch-free output");
+            if (rate > 50000.0) check (eng.getSampleRate() <= 50000.0, "mixing at 48 kHz inside, oversampled at the output");
+            eng.audioDeviceStopped();
+        }
     }
 
     std::cout << "Key sync" << std::endl;

@@ -88,6 +88,10 @@ public:
     static int keySyncShift (int mineKey, int targetKey);   // semitones, -3..+3                 // message thread: match this deck's key to the sync master
     void toggleSync (int deck);
     double getSampleRate() const { return sampleRate; }
+    /** Devices above ~50 kHz (88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz): the mix is made at 44.1 / 48 kHz and oversampled
+        to the device rate at the output, so a 384 kHz DAC doesn't cost 8x the CPU. 0 = runs at the device rate. */
+    std::atomic<int> oversampleLog2 { 0 };
+    std::atomic<double> deviceRate { 0.0 };
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
@@ -97,6 +101,7 @@ public:
 
 private:
     void processChunk (int n);
+    void renderStage (int k);   // processChunk + routing into stage (4 ch: out L/R, phones L/R) + recording
     SyncRef makeSyncRef();
     std::pair<float, float> xfGains() const;
 
@@ -104,6 +109,9 @@ private:
     std::atomic<double> outLatency { 0.0 };   // seconds from processing to the speakers
     static constexpr int chunk = 512;
     juce::AudioBuffer<float> deckBuf[4], masterBuf, cueBuf, samplerBuf, loopSrc;
+    juce::AudioBuffer<float> stage, pend;    // routed output at the engine rate; oversampled output waiting for the device
+    int pendCount = 0, stageOuts = 0;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     fx::BeatFx beatFx;
     juce::dsp::Limiter<float> limiter;
     juce::AudioProcessLoadMeasurer load;

@@ -85,12 +85,26 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
 {
     realDeviceRunning.store (true);
     juce::Thread::sleep (30);   // let the null driver finish its block
-    sampleRate = dev->getCurrentSampleRate();
+    const double devRate = dev->getCurrentSampleRate();
+    int f = 0;
+    while (devRate / (double) (1 << f) > 50000.0 && f < 4) ++f;
+    oversampleLog2.store (f);
+    deviceRate.store (devRate);
+    sampleRate = devRate / (double) (1 << f);
     for (auto& b : deckBuf) b.setSize (2, chunk);
     masterBuf.setSize (2, chunk);
     cueBuf.setSize (2, chunk);
     samplerBuf.setSize (2, chunk);
     loopSrc.setSize (2, chunk);
+    stage.setSize (4, chunk);
+    if (f > 0)
+    {
+        oversampler = std::make_unique<juce::dsp::Oversampling<float>> (4, (size_t) f, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+        oversampler->initProcessing ((size_t) chunk);
+        pend.setSize (4, juce::jmax (dev->getCurrentBufferSizeSamples() * 2, 16384) + (chunk << f) * 2);
+    }
+    else oversampler.reset();
+    pendCount = 0;
     looper.prepare (sampleRate);
     vst.prepare (sampleRate, chunk);
     for (auto& d : decks) d->prepare (sampleRate, chunk);
@@ -99,54 +113,87 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     limiter.prepare ({ sampleRate, (juce::uint32) chunk, 2 });
     limiter.setThreshold (-0.5f);
     limiter.setRelease (80.0f);
-    load.reset (sampleRate, dev->getCurrentBufferSizeSamples());
+    load.reset (devRate, dev->getCurrentBufferSizeSamples());
     numOutputs.store (dev->getActiveOutputChannels().countNumberOfSetBits());
-    outLatency.store ((dev->getOutputLatencyInSamples() + dev->getCurrentBufferSizeSamples()) / sampleRate);
+    outLatency.store ((dev->getOutputLatencyInSamples() + dev->getCurrentBufferSizeSamples()) / devRate
+                      + (oversampler != nullptr ? oversampler->getLatencyInSamples() / devRate : 0.0));
 }
 
 void Engine::audioDeviceStopped() { realDeviceRunning.store (false); }
+
+void Engine::renderStage (int k)
+{
+    processChunk (k);
+    const auto* mL = masterBuf.getReadPointer (0); const auto* mR = masterBuf.getReadPointer (1);
+    const auto* cL = cueBuf.getReadPointer (0);    const auto* cR = cueBuf.getReadPointer (1);
+    if (routing.load() == 1 && stageOuts >= 2)   // split mono: phones left, master right
+    {
+        auto* o0 = stage.getWritePointer (0); auto* o1 = stage.getWritePointer (1);
+        for (int i = 0; i < k; ++i) { o0[i] = 0.5f * (cL[i] + cR[i]); o1[i] = 0.5f * (mL[i] + mR[i]); }
+        stage.clear (2, 0, k); stage.clear (3, 0, k);
+    }
+    else
+    {
+        stage.copyFrom (0, 0, mL, k); stage.copyFrom (1, 0, mR, k);
+        stage.copyFrom (2, 0, cL, k); stage.copyFrom (3, 0, cR, k);
+    }
+    if (recording.load())
+    {
+        const juce::ScopedTryLock sl (writerLock);
+        if (sl.isLocked() && writer != nullptr)
+        {
+            const float* chans[2] { mL, mR };
+            writer->write (chans, k);
+            recordedFrames.fetch_add (k);
+        }
+    }
+}
 
 void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* out, int numOut, int n,
                                                const juce::AudioIODeviceCallbackContext&)
 {
     juce::AudioProcessLoadMeasurer::ScopedTimer timer (load, n);
-    int done = 0;
-    while (done < n)
+    stageOuts = numOut;
+    auto emit = [&] (const juce::AudioBuffer<float>& src, int srcStart, int dstStart, int k)
     {
-        const int k = juce::jmin (chunk, n - done);
-        processChunk (k);
-
-        // route
-        const auto* mL = masterBuf.getReadPointer (0); const auto* mR = masterBuf.getReadPointer (1);
-        const auto* cL = cueBuf.getReadPointer (0);    const auto* cR = cueBuf.getReadPointer (1);
-        const bool split = routing.load() == 1 && numOut >= 2;
         for (int ch = 0; ch < numOut; ++ch)
         {
             if (out[ch] == nullptr) continue;
-            float* o = out[ch] + done;
-            if (split)
-            {
-                if (ch == 0) for (int i = 0; i < k; ++i) o[i] = 0.5f * (cL[i] + cR[i]);
-                else if (ch == 1) for (int i = 0; i < k; ++i) o[i] = 0.5f * (mL[i] + mR[i]);
-                else juce::FloatVectorOperations::clear (o, k);
-            }
-            else if (ch < 2) juce::FloatVectorOperations::copy (o, ch == 0 ? mL : mR, k);
-            else if (ch < 4) juce::FloatVectorOperations::copy (o, ch == 2 ? cL : cR, k);
-            else juce::FloatVectorOperations::clear (o, k);
+            if (ch < 4) juce::FloatVectorOperations::copy (out[ch] + dstStart, src.getReadPointer (ch, srcStart), k);
+            else juce::FloatVectorOperations::clear (out[ch] + dstStart, k);
         }
+    };
 
-        // record
-        if (recording.load())
+    if (oversampler == nullptr)
+    {
+        for (int done = 0; done < n;)
         {
-            const juce::ScopedTryLock sl (writerLock);
-            if (sl.isLocked() && writer != nullptr)
-            {
-                const float* chans[2] { mL, mR };
-                writer->write (chans, k);
-                recordedFrames.fetch_add (k);
-            }
+            const int k = juce::jmin (chunk, n - done);
+            renderStage (k);
+            emit (stage, 0, done, k);
+            done += k;
         }
-        done += k;
+    }
+    else
+    {
+        // engine rate -> device rate: render just enough, oversample, hand the device exactly n samples
+        const int f = oversampleLog2.load();
+        while (pendCount < n && pendCount + (chunk << f) <= pend.getNumSamples())
+        {
+            const int k = juce::jlimit (1, chunk, ((n - pendCount) + (1 << f) - 1) >> f);
+            renderStage (k);
+            juce::dsp::AudioBlock<float> block (stage.getArrayOfWritePointers(), 4, (size_t) k);
+            auto up = oversampler->processSamplesUp (block);
+            for (int ch = 0; ch < 4; ++ch) pend.copyFrom (ch, pendCount, up.getChannelPointer ((size_t) ch), (int) up.getNumSamples());
+            pendCount += (int) up.getNumSamples();
+        }
+        const int k = juce::jmin (n, pendCount);
+        emit (pend, 0, 0, k);
+        if (k < n) for (int ch = 0; ch < numOut; ++ch) if (out[ch] != nullptr) juce::FloatVectorOperations::clear (out[ch] + k, n - k);
+        const int left = pendCount - k;
+        for (int ch = 0; ch < 4 && left > 0; ++ch)
+            std::memmove (pend.getWritePointer (ch), pend.getReadPointer (ch, k), sizeof (float) * (size_t) left);
+        pendCount = left;
     }
     cpu.store ((float) load.getLoadAsProportion());
 }
