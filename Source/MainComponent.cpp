@@ -42,6 +42,10 @@ namespace
                 for (auto& d : engine.decks) d->preTrigger.store (trigger.getSelectedId() - 1);
                 props.setValue ("preTrigger", trigger.getSelectedId() - 1);
             };
+            hqToggle.setButtonText ("High-quality key lock (more CPU)");
+            hqToggle.setToggleState (Deck::highQualityStretch.load(), juce::dontSendNotification);
+            hqToggle.onClick = [this] { Deck::highQualityStretch.store (hqToggle.getToggleState()); props.setValue ("hqStretch", hqToggle.getToggleState()); };
+            addAndMakeVisible (hqToggle);
             fluidToggle.setButtonText ("Fluid beatgrids for live-drummer tracks");
             fluidToggle.setToggleState (analysis::fluidBeatgrids.load(), juce::dontSendNotification);
             fluidToggle.onClick = [this] { analysis::fluidBeatgrids.store (fluidToggle.getToggleState()); props.setValue ("fluidGrids", fluidToggle.getToggleState()); };
@@ -96,6 +100,7 @@ namespace
             trigCard = { pad, y, half, titleH + 62 };
             gridCard = { pad + half + cardGap, y, half, titleH + 62 };
             trigger.setBounds (trigCard.reduced (14, 0).withTop (trigCard.getY() + titleH + 4).withHeight (28));
+            hqToggle.setBounds (trigCard.reduced (10, 0).withTop (trigCard.getY() + titleH + 34).withHeight (24));
             fluidToggle.setBounds (gridCard.reduced (10, 0).withTop (gridCard.getY() + titleH + 2).withHeight (26));
             y = trigCard.getBottom() + cardGap;
 
@@ -204,7 +209,7 @@ namespace
         juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard, stemsCard;
         StemManager& stems;
         bool& autoStems;
-        juce::ToggleButton autoStemsToggle, fluidToggle;
+        juce::ToggleButton autoStemsToggle, fluidToggle, hqToggle;
         juce::ComboBox trigger, linkRole;
         juce::Rectangle<int> linkCard;
         juce::Rectangle<int> trigCard, gridCard;
@@ -237,6 +242,7 @@ MainComponent::MainComponent()
     stems.addChangeListener (this);
     autoStems = p->getBoolValue ("autoStems", true);
     analysis::fluidBeatgrids.store (p->getBoolValue ("fluidGrids", true));
+    Deck::highQualityStretch.store (p->getBoolValue ("hqStretch", true));
     for (auto& d : engine.decks) d->preTrigger.store (p->getIntValue ("preTrigger", 0));
     library.analyseFormats = &engine.formats;
     if (! library.isScanning()) library.analyseAll (engine.formats);

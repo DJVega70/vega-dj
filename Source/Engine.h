@@ -84,7 +84,8 @@ public:
     juce::File recordingFile;
 
     void setSyncMaster (int deck);           // -1 = automatic
-    void keySync (int deck);                 // message thread: match this deck's key to the sync master
+    void keySync (int deck);
+    static int keySyncShift (int mineKey, int targetKey);   // semitones, -3..+3                 // message thread: match this deck's key to the sync master
     void toggleSync (int deck);
     double getSampleRate() const { return sampleRate; }
 

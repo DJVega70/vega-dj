@@ -611,7 +611,7 @@ void DeckView::paint (juce::Graphics& g)
         const int key = deck.effectiveKey();
         g.setFont (Theme::mono (compact ? 10.5f : 12.0f));
         g.setColour (Theme::text);
-        g.drawText ((t->usesMap() ? "~" : "") + juce::String (t->usesMap() ? t->bpmAt (pos) : t->bpm, 2), bk.removeFromLeft (bk.getWidth() * 55 / 100), juce::Justification::centredRight);
+        g.drawText ((t->usesMap() ? "~" : "") + juce::String (t->usesMap() ? t->bpmSmooth (pos) : t->bpm, 2), bk.removeFromLeft (bk.getWidth() * 55 / 100), juce::Justification::centredRight);
         g.setColour (keyColour (key));
         g.setFont (Theme::ui (compact ? 11.0f : 12.5f, true));
         g.drawText (analysis::keyName (key) + (deck.keyShift.load() != 0 ? "*" : ""), bk.withTrimmedLeft (6), juce::Justification::centredLeft);

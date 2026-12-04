@@ -75,6 +75,10 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Exporting again adds playlists (and replaces ones with the same name). A stick that rekordbox exported to is added to; nothing on it is removed.
 - The database is written in the rekordbox format used by CDJ-2000NXS2, CDJ-3000, XDJ and similar players. It hasn't been tried on a player yet, so test a stick at home before a gig.
 
+**Sound quality**
+- Key lock and key shift use Rubber Band's high-quality engine by default (Settings > "High-quality key lock"); switch it off on a slow laptop if you hear crackles. Applies to the next track you load.
+- KEY SYNC moves a track at most 3 semitones, to the nearest key that mixes harmonically (same key, next door on the Camelot wheel, or relative major / minor). If none is that close, it leaves the key alone.
+
 **Library**
 - Playlists and crates: drag tracks (several at once) onto them, or right-click > Add to playlist. Delete removes tracks from a playlist.
 - Album art (embedded in MP3 / FLAC, or cover.jpg / folder.jpg) in the browser and the deck headers.

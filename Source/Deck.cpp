@@ -23,9 +23,11 @@ namespace
 
     std::unique_ptr<RubberBandStretcher> makeStretcher (double sr)
     {
-        const auto opts = RubberBandStretcher::OptionProcessRealTime | RubberBandStretcher::OptionEngineFaster
-                        | RubberBandStretcher::OptionTransientsMixed | RubberBandStretcher::OptionPitchHighConsistency
-                        | RubberBandStretcher::OptionChannelsTogether;
+        // HIGH: Rubber Band's R3 engine (much cleaner key lock / key shift, more CPU). STANDARD: the lighter R2 engine.
+        const auto engine = Deck::highQualityStretch.load() ? RubberBandStretcher::OptionEngineFiner
+                                                            : (RubberBandStretcher::OptionEngineFaster | RubberBandStretcher::OptionTransientsMixed);
+        const auto opts = RubberBandStretcher::OptionProcessRealTime | engine
+                        | RubberBandStretcher::OptionPitchHighConsistency | RubberBandStretcher::OptionChannelsTogether;
         auto s = std::make_unique<RubberBandStretcher> ((size_t) sr, 2, opts);
         s->setMaxProcessSize (16384);
         return s;
@@ -424,7 +426,7 @@ pendingDone:
     const bool following = sync.load() && ref.valid && cur->bpm > 0 && ! syncMaster.load();
     if (following)
     {
-        double r = ref.bpm / cur->bpmAt (playPos() / sr);
+        double r = ref.bpm / cur->bpmSmooth (playPos() / sr);
         if (! std::isfinite (r) || r <= 0.01 || r > 100.0) r = 1.0;
         while (r > 1.5) r *= 0.5;
         while (r < 0.67) r *= 2.0;
@@ -435,11 +437,20 @@ pendingDone:
             if (diff > 0.5) diff -= 1.0;
             if (diff < -0.5) diff += 1.0;
             if (std::abs (diff) > 0.02 && ! wasSyncing)        // just engaged: snap the phase
+            {
                 setPos (pos + diff * beatLen());
-            else if (std::abs (diff) > 0.002)
-                correction = juce::jlimit (-0.04, 0.04, diff * 0.5);
+                corrSmooth = 0.0;
+            }
+            else
+            {
+                // pull the beats together gently (max 1.2 % speed, eased in) - fast swings are heard as wow / warble
+                const double target = std::abs (diff) > 0.003 ? juce::jlimit (-0.012, 0.012, diff * 0.15) : 0.0;
+                corrSmooth += (target - corrSmooth) * 0.12;
+            }
+            correction = corrSmooth;
         }
     }
+    else corrSmooth = 0.0;
     // PHRASE SYNC: when a synced deck starts, land it at the same place in its 8-bar phrase as the master
     if (isPlaying && ! wasPlaying && following && ref.phraseSync && beatLen() > 0 && ! cueHeld && hotHeld < 0)
     {
@@ -702,7 +713,7 @@ void Deck::publish()
     }
     const double tr = cur != nullptr ? (sync.load() && wasSyncing ? baseRate : 1.0 + tempo.load() * rangeFor (tempoRange.load())) : 1.0;
     rate.store (tr);
-    effBpm.store (cur != nullptr ? cur->bpmAt (playPos() / sr) * tr : 0.0);
+    effBpm.store (cur != nullptr ? cur->bpmSmooth (playPos() / sr) * tr : 0.0);
     phase.store (cur != nullptr ? myPhase() : 0.0);
     beatPos.store (cur != nullptr && cur->bpm > 0 ? beatOf (playPos()) : 0.0);
     ended.store (cur != nullptr && pos >= cur->numFrames - 2);

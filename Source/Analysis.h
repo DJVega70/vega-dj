@@ -95,6 +95,14 @@ struct Track
         const double len = timeAtBeat (std::floor (b) + 1.0) - timeAtBeat (std::floor (b));
         return len > 1.0e-3 ? 60.0 / len : bpm;
     }
+    /** Tempo averaged over 8 beats: what SYNC follows (a live drummer's single beats wobble; matching each one would warble). */
+    double bpmSmooth (double sec) const
+    {
+        if (! usesMap()) return bpm;
+        const double b = beatAt (sec);
+        const double len = timeAtBeat (b + 4.0) - timeAtBeat (b - 4.0);
+        return len > 1.0e-3 ? 8.0 * 60.0 / len : bpm;
+    }
     double beatFrames() const { return bpm > 0 ? 60.0 / bpm * sampleRate : 0.0; }
     double beatFramesAt (double frame) const { const double b = bpmAt (frame / sampleRate); return b > 0 ? 60.0 / b * sampleRate : 0.0; }
 };

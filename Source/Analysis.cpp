@@ -248,7 +248,11 @@ void detectBeats (Track& t, double minBpm)
                 worst = juce::jmax (worst, std::abs (r)); rms += r * r;
             }
             rms = std::sqrt (rms / (double) n);
-            if (worst > 0.035 && rms > 0.012)
+            // how many tracked beats a straight grid already hits: programmed music is near 100 % even when the tracker wobbles
+            int onLine = 0;
+            for (size_t k = 0; k < n; ++k) if (std::abs (beats[k] - (icpt + slope * (double) k)) / fps < 0.030) ++onLine;
+            const bool straightFits = onLine > (int) (0.6 * (double) n);
+            if (worst > 0.05 && rms > 0.02 && ! straightFits)
             {
                 t.beatMap.reserve (n);
                 for (size_t k = 0; k < n; ++k) t.beatMap.push_back ((sm[k] - sm[0]) / fps);

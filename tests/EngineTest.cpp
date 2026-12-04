@@ -325,6 +325,61 @@ int main (int argc, char** argv)
         check (std::abs (bAt - std::round (bAt / 4.0) * 4.0) < 0.05, "SET 1.1 on a fluid grid makes that beat a downbeat");
     }
 
+    std::cout << "Key lock quality" << std::endl;
+    {
+        // 1 kHz sine at -3 % with key lock, key +2: how clean is the output (energy outside the expected tone)?
+        const double sr = 48000.0;
+        auto ts = std::make_shared<Track>();
+        ts->sampleRate = sr; ts->numFrames = (juce::int64) (sr * 30); ts->bpm = 120; ts->firstBeat = 0;
+        ts->audio.setSize (2, (int) ts->numFrames);
+        for (int i = 0; i < (int) ts->numFrames; ++i) { const float x = 0.5f * (float) std::sin (2 * juce::MathConstants<double>::pi * 1000.0 * i / sr); ts->audio.setSample (0, i, x); ts->audio.setSample (1, i, x); }
+        for (bool hq : { false, true })
+        {
+            Deck::highQualityStretch.store (hq);
+            Deck q (3);
+            q.prepare (sr, 512);
+            q.load (ts);
+            std::vector<float> L (512), R (512);
+            q.render (L.data(), R.data(), 512, none);
+            q.tempoRange.store (1); q.tempo.store (-0.3f); q.keyShift.store (2);
+            q.post (Deck::Cmd::play);
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            std::vector<float> outBuf;
+            for (int b = 0; b < (int) (10 * sr / 512); ++b) { q.render (L.data(), R.data(), 512, none); if (b > 200) outBuf.insert (outBuf.end(), L.begin(), L.end()); }
+            const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            // fit the expected tone (1000 Hz * 2^(2/12)) and measure what's left
+            const double f = 1000.0 * std::pow (2.0, 2.0 / 12.0);
+            double ss = 0, cc = 0, sc = 0, ys = 0, yc = 0, yy = 0;
+            for (size_t i = 0; i < outBuf.size(); ++i)
+            {
+                const double w = 2 * juce::MathConstants<double>::pi * f * (double) i / sr, sn = std::sin (w), cs = std::cos (w), y = outBuf[i];
+                ss += sn * sn; cc += cs * cs; sc += sn * cs; ys += y * sn; yc += y * cs; yy += y * y;
+            }
+            const double det = ss * cc - sc * sc, a = (ys * cc - yc * sc) / det, b2 = (yc * ss - ys * sc) / det;
+            const double resid = juce::jmax (1.0e-12, yy - a * ys - b2 * yc);
+            std::cout << "        " << (hq ? "HIGH    " : "STANDARD") << "  clean tone vs artifacts " << juce::String (10.0 * std::log10 ((yy - resid) / resid), 1)
+                      << " dB   CPU " << juce::String (ms / 100.0, 1) << " % of one core per deck" << std::endl;
+        }
+        Deck::highQualityStretch.store (true);
+    }
+
+    std::cout << "Key sync" << std::endl;
+    {
+        int worst = 0; bool allOk = true;
+        for (int a = 0; a < 24; ++a)
+            for (int b = 0; b < 24; ++b)
+            {
+                const int s = Engine::keySyncShift (a, b);
+                worst = juce::jmax (worst, std::abs (s));
+                const auto ca = analysis::camelot (analysis::shiftKey (a, s)), cb = analysis::camelot (b);
+                const int na = ca.getIntValue(), nb = cb.getIntValue(), d = ((na - nb) % 12 + 12) % 12;
+                const bool ok = na == nb || (ca.getLastCharacter() == cb.getLastCharacter() && (d == 1 || d == 11));
+                if (! ok && s != 0) allOk = false;
+            }
+        check (worst <= 3 && allOk, "key sync: always a compatible key, never more than 3 semitones (worst " + juce::String (worst) + ")");
+        check (Engine::keySyncShift (21, 21) == 0 && Engine::keySyncShift (0, 21) == 0, "already compatible (same / relative) = no shift");
+    }
+
     std::cout << "Pre-Trigger" << std::endl;
     {
         Deck pd (2);

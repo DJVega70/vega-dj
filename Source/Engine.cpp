@@ -232,6 +232,26 @@ void Engine::setSyncMaster (int deck)
     for (int i = 0; i < 4; ++i) decks[(size_t) i]->syncMaster.store (i == deck);
 }
 
+int Engine::keySyncShift (int mine, int target)
+{
+    // Camelot-compatible: same key, +/-1 on the wheel (same letter), or the relative major / minor (same number).
+    // Take the smallest shift that gets there - exact matches can need 6 semitones, which sounds bad.
+    auto cam = [] (int k) { const auto c = analysis::camelot (k); return std::pair<int, juce::juce_wchar> (c.getIntValue(), c.getLastCharacter()); };
+    auto compatible = [&] (int a, int b)
+    {
+        const auto [na, la] = cam (a); const auto [nb, lb] = cam (b);
+        if (na == nb) return true;
+        const int d = ((na - nb) % 12 + 12) % 12;
+        return la == lb && (d == 1 || d == 11);
+    };
+    for (int step = 0; step <= 3; ++step)
+    {
+        if (compatible (analysis::shiftKey (mine, step), target) && (step == 0 || ! compatible (analysis::shiftKey (mine, -step), target) || analysis::shiftKey (mine, step) == target)) return step;
+        if (step > 0 && compatible (analysis::shiftKey (mine, -step), target)) return -step;
+    }
+    return 0;   // nothing close: leave the key alone rather than bend it far
+}
+
 void Engine::keySync (int d)
 {
     int m = syncMasterDeck.load();
@@ -243,10 +263,7 @@ void Engine::keySync (int d)
     me.keyShift.store (0);
     const int mine = me.effectiveKey();
     if (target < 0 || mine < 0) return;
-    auto relMajor = [] (int k) { return k >= 12 ? (k % 12 + 3) % 12 : k; };
-    int diff = (relMajor (target) - relMajor (mine) + 12) % 12;
-    if (diff > 6) diff -= 12;
-    me.keyShift.store (diff);
+    me.keyShift.store (keySyncShift (mine, target));
 }
 
 void Engine::toggleSync (int d)

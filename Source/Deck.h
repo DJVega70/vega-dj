@@ -75,6 +75,7 @@ public:
     std::atomic<int> padFxType { 0 }, padFxBeats { 5 };
     std::atomic<float> padFxLevel { 1.0f };
 
+    static inline std::atomic<bool> highQualityStretch { true };   // key lock engine, applies to the next track loaded
     static double rangeFor (int idx) { static const double r[] { 0.06, 0.10, 0.16, 1.0 }; return r[juce::jlimit (0, 3, idx)]; }
 
     // ---------- state (published by the audio thread)
@@ -143,7 +144,7 @@ private:
     double scratchRate = 0, bend = 0, lastRate = 1.0;
     bool wasExcursion = false; double slipPos = 0;
     bool wasSyncing = false, wasPlaying = false;
-    double baseRate = 1.0;
+    double baseRate = 1.0, corrSmooth = 0.0;
     bool memoryDirty = true;
     float stemGain[3] { 1.0f, 1.0f, 1.0f }, stemTarget[3] { 1.0f, 1.0f, 1.0f };
     inline void mixStems (double p, float& l, float& r, int i);
