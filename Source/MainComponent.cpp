@@ -3,51 +3,133 @@
 namespace
 {
     /** Settings: audio device (pick the DDJ-1000 ASIO driver), output routing, jog resolution, crossfader curve. */
-    struct SettingsComponent : juce::Component
+    struct SmallLabelLnf : VegaLookAndFeel
     {
-        SettingsComponent (Engine& e, juce::PropertiesFile& p)
-            : engine (e), props (p), devices (e.deviceManager, 0, 0, 2, 8, false, false, false, false)
+        juce::Font getLabelFont (juce::Label&) override { return Theme::ui (13.0f); }
+    };
+
+    struct SettingsComponent : juce::Component, private juce::ComponentListener, private juce::Timer
+    {
+        SmallLabelLnf smallLnf;
+        SettingsComponent (Engine& e, juce::PropertiesFile& p, Ddj1000& c)
+            : engine (e), props (p), ctl (c), devices (e.deviceManager, 0, 0, 2, 4, false, false, true, false)
         {
+            devices.setLookAndFeel (&smallLnf);
+            devices.setItemHeight (26);
+            devices.addComponentListener (this);
             addAndMakeVisible (devices);
-            routing.addItem ("Master on outputs 1/2, headphones on 3/4 (DDJ-1000)", 1);
-            routing.addItem ("Split mono: headphones left, master right (2-output interface)", 2);
+
+            routing.addItem ("Master on outputs 1/2, headphones on 3/4  (DDJ-1000)", 1);
+            routing.addItem ("Split mono: headphones left, master right  (2-output interface)", 2);
             routing.setSelectedId (engine.routing.load() + 1, juce::dontSendNotification);
             routing.onChange = [this] { engine.routing.store (routing.getSelectedId() - 1); props.setValue ("routing", engine.routing.load()); };
-            jog.addItem ("512", 512); jog.addItem ("720", 720); jog.addItem ("1024", 1024); jog.addItem ("2048", 2048);
+
+            for (int v : { 512, 720, 1024, 2048 }) jog.addItem (juce::String (v) + " ticks per turn", v);
             jog.setSelectedId ((int) engine.decks[0]->jogTicksPerRev.load(), juce::dontSendNotification);
             jog.onChange = [this]
             {
                 for (auto& d : engine.decks) d->jogTicksPerRev.store ((float) jog.getSelectedId());
                 props.setValue ("jogTicks", jog.getSelectedId());
             };
-            curve.addItem ("Sharp (scratch cut)", 1); curve.addItem ("Smooth (constant power)", 2); curve.addItem ("Slow (linear)", 3);
+            curve.addItem ("Sharp  (scratch cut)", 1); curve.addItem ("Smooth  (constant power)", 2); curve.addItem ("Slow  (linear)", 3);
             curve.setSelectedId (engine.xfCurve.load() + 1, juce::dontSendNotification);
             curve.onChange = [this] { engine.xfCurve.store (curve.getSelectedId() - 1); props.setValue ("xfCurve", engine.xfCurve.load()); };
-            for (auto* c : { &routing, &jog, &curve }) addAndMakeVisible (*c);
-            setSize (640, 620);
+            for (auto* cb : { &routing, &jog, &curve }) addAndMakeVisible (*cb);
+
+            done.onUp = [this] { if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState (0); };
+            addAndMakeVisible (done);
+            setSize (640, 100);
+            layout();
+            startTimerHz (4);
         }
+        ~SettingsComponent() override { devices.removeComponentListener (this); devices.setLookAndFeel (nullptr); }
+
+        static constexpr int pad = 16, cardGap = 12, titleH = 24;
+
+        void layout()
+        {
+            const int w = 640;
+            int y = 54;                                   // below the header
+            audioCard = { pad, y, w - 2 * pad, titleH + devices.getHeight() + 14 };
+            devices.setBounds (audioCard.getX() + 6, audioCard.getY() + titleH + 4, audioCard.getWidth() - 12, devices.getHeight());
+            y = audioCard.getBottom() + cardGap;
+
+            routingCard = { pad, y, w - 2 * pad, titleH + 44 };
+            routing.setBounds (routingCard.reduced (14, 0).withTop (routingCard.getY() + titleH + 4).withHeight (28));
+            y = routingCard.getBottom() + cardGap;
+
+            const int half = (w - 2 * pad - cardGap) / 2;
+            jogCard = { pad, y, half, titleH + 62 };
+            curveCard = { pad + half + cardGap, y, half, titleH + 62 };
+            jog.setBounds (jogCard.reduced (14, 0).withTop (jogCard.getY() + titleH + 4).withHeight (28));
+            curve.setBounds (curveCard.reduced (14, 0).withTop (curveCard.getY() + titleH + 4).withHeight (28));
+            y = jogCard.getBottom() + cardGap;
+
+            done.setBounds (w - pad - 96, y + 4, 96, 32);
+            const int h = y + 48;
+            if (getWidth() != w || getHeight() != h) setSize (w, h);
+            repaint();
+        }
+
+        void componentMovedOrResized (juce::Component&, bool, bool wasResized) override { if (wasResized && ! inLayout) { inLayout = true; layout(); inLayout = false; } }
+        void timerCallback() override { repaint(); }
+        void resized() override {}
+
+        void card (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
+        {
+            g.setColour (Theme::panel2);
+            g.fillRoundedRectangle (r.toFloat(), 6.0f);
+            g.setColour (Theme::line);
+            g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (11.0f, true));
+            g.drawText (title, r.getX() + 14, r.getY() + 6, r.getWidth() - 28, titleH - 6, juce::Justification::centredLeft);
+        }
+
         void paint (juce::Graphics& g) override
         {
             g.fillAll (Theme::panel);
-            g.setColour (Theme::textDim);
-            g.setFont (Theme::ui (12.0f, true));
-            g.drawText ("OUTPUT ROUTING", 20, getHeight() - 150, 200, 20, juce::Justification::centredLeft);
-            g.drawText ("JOG RESOLUTION (ticks / turn)", 20, getHeight() - 100, 260, 20, juce::Justification::centredLeft);
-            g.drawText ("CROSSFADER CURVE", 330, getHeight() - 100, 200, 20, juce::Justification::centredLeft);
+            // header
+            g.setColour (Theme::gold);
+            g.setFont (Theme::ui (17.0f, true));
+            g.drawText ("SETTINGS", pad, 14, 200, 26, juce::Justification::centredLeft);
+            g.setColour (Theme::line);
+            g.fillRect (pad, 46, getWidth() - 2 * pad, 1);
+
+            card (g, audioCard, "AUDIO DEVICE");
+            card (g, routingCard, "OUTPUT ROUTING");
+            card (g, jogCard, "JOG WHEEL RESOLUTION");
+            card (g, curveCard, "CROSSFADER CURVE");
+
+            // audio hint / latency line
+            auto hint = audioCard.withTop (audioCard.getBottom() - 30).reduced (14, 6);
+            juce::String txt; juce::Colour c = Theme::textDim;
+            if (auto* dev = engine.deviceManager.getCurrentAudioDevice())
+            {
+                const double ms = 1000.0 * dev->getCurrentBufferSizeSamples() / juce::jmax (1.0, dev->getCurrentSampleRate());
+                txt = "Latency " + juce::String (ms, 1) + " ms  -  " + juce::String (engine.numOutputs.load()) + " outputs";
+                if (ms > 12.0) { txt += "   |   Lower the buffer to 256 samples or less for tight scratching and cueing"; c = Theme::yellow; }
+                if (! dev->getName().containsIgnoreCase ("DDJ")) { txt += "   |   Tip: choose ASIO > Pioneer DDJ-1000"; }
+            }
+            else { txt = "No audio device open"; c = Theme::red; }
+            g.setColour (c);
+            g.setFont (Theme::ui (11.0f));
+            g.drawFittedText (txt, hint, juce::Justification::centredLeft, 1, 0.8f);
+
+            g.setColour (Theme::textFaint);
+            g.setFont (Theme::ui (10.5f));
+            g.drawText ("Too fast / slow when scratching? Try another value.", jogCard.reduced (14, 0).withTop (jogCard.getBottom() - 26).withHeight (20), juce::Justification::centredLeft);
+            g.drawText (ctl.connected.load() ? "DDJ-1000 connected" : "DDJ-1000 not connected", curveCard.reduced (14, 0).withTop (curveCard.getBottom() - 26).withHeight (20), juce::Justification::centredLeft);
         }
-        void resized() override
-        {
-            auto r = getLocalBounds().reduced (10);
-            auto bottom = r.removeFromBottom (150);
-            devices.setBounds (r);
-            routing.setBounds (20, bottom.getY() + 22, getWidth() - 40, 26);
-            jog.setBounds (20, bottom.getY() + 72, 280, 26);
-            curve.setBounds (330, bottom.getY() + 72, getWidth() - 350, 26);
-        }
+
         Engine& engine;
         juce::PropertiesFile& props;
+        Ddj1000& ctl;
         juce::AudioDeviceSelectorComponent devices;
         juce::ComboBox routing, jog, curve;
+        ui::Key done { "DONE", Theme::accent };
+        juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard;
+        bool inLayout = false;
     };
 }
 
@@ -219,12 +301,12 @@ void MainComponent::toggleRecording()
 void MainComponent::openSettings()
 {
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new SettingsComponent (engine, *props.getUserSettings()));
+    o.content.setOwned (new SettingsComponent (engine, *props.getUserSettings(), ctl));
     o.dialogTitle = "Vega Productions DJ - Settings";
     o.dialogBackgroundColour = Theme::panel;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
-    o.resizable = true;
+    o.resizable = false;
     o.launchAsync();
 }
 
