@@ -1,0 +1,140 @@
+#pragma once
+#include "Analysis.h"
+#include "Effects.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <array>
+
+namespace RubberBand { class RubberBandStretcher; }
+
+/** Beat reference from the sync master, taken at the start of each audio block. */
+struct SyncRef
+{
+    bool valid = false;
+    double bpm = 0.0;      // effective (playing) tempo
+    double phase = 0.0;    // 0..1 within the beat
+};
+
+/** One player deck. Control methods are thread-safe (UI + MIDI threads); render() runs on the audio thread. */
+class Deck
+{
+public:
+    static constexpr int numHotCues = 16;
+
+    explicit Deck (int index);
+    ~Deck();
+
+    void prepare (double deviceRate, int maxBlock);
+    void render (float* L, float* R, int n, const SyncRef& ref);   // audio thread
+
+    // ---------- loading (message thread)
+    void load (std::shared_ptr<Track>);
+    std::shared_ptr<Track> track() const { return uiTrack; }
+    void releaseRetired();                                          // message thread timer
+
+    // ---------- commands
+    enum class Cmd
+    {
+        playToggle, play, pause, cueDown, cueUp, jumpStart,
+        hotDown, hotUp, hotDelete,
+        loopIn, loopOut, fourBeatExit, reloop, autoLoop, loopHalve, loopDouble, exitLoop,
+        beatJump, seekSeconds, seekRelSeconds,
+        reverseDown, reverseUp, reverseLatch,
+        searchHold,
+        memoryStore, memoryDelete, memoryPrev, memoryNext,
+        syncSnap, gridBpm, gridSlide, loopAdjust,
+        keyboardDown, keyboardUp
+    };
+    void post (Cmd c, int i = 0, double d = 0.0);
+
+    // ---------- parameters (any thread)
+    std::atomic<float> tempo { 0.0f };          // -1..+1 slider position
+    std::atomic<int> tempoRange { 1 };          // 0:6% 1:10% 2:16% 3:WIDE
+    std::atomic<bool> keylock { true }, sync { false }, syncMaster { false }, quantize { true }, slip { false }, vinyl { true };
+    std::atomic<int> keyShift { 0 };            // semitones
+    std::atomic<bool> jogTouch { false };
+    std::atomic<int> jogScratchTicks { 0 }, jogBendTicks { 0 }, jogSearchTicks { 0 };
+    std::atomic<int> loopAdjustMode { 0 };      // 0 off, 1 loop in, 2 loop out (jog moves it)
+    std::atomic<float> jogTicksPerRev { 1024.0f };
+    // pad FX (deck-local beat FX, momentary)
+    std::atomic<bool> padFxOn { false };
+    std::atomic<int> padFxType { 0 }, padFxBeats { 5 };
+    std::atomic<float> padFxLevel { 1.0f };
+
+    static double rangeFor (int idx) { static const double r[] { 0.06, 0.10, 0.16, 1.0 }; return r[juce::jlimit (0, 3, idx)]; }
+
+    // ---------- state (published by the audio thread)
+    std::atomic<double> posSec { 0.0 }, cueSec { 0.0 }, loopInSec { -1.0 }, loopOutSec { -1.0 }, rate { 1.0 }, effBpm { 0.0 }, phase { 0.0 };
+    std::atomic<bool> playing { false }, looping { false }, reversing { false }, slipExcursion { false }, ended { false };
+    std::atomic<double> slipSec { 0.0 };
+    std::array<std::atomic<double>, numHotCues> hotSec;
+    std::atomic<int> memoryCount { 0 };
+    std::atomic<juce::uint32> loadCounter { 0 };
+    std::atomic<float> peak { 0.0f };
+
+    const int index;
+
+    /** Effective key after key shift / tempo (keylock off). */
+    int effectiveKey() const;
+    /** Memory cue positions (seconds), copied out by the audio thread. */
+    std::vector<double> getMemoryCues() const { const juce::SpinLock::ScopedLockType sl (memLock); return memoryOut; }
+    /** Cue + loop points to persist (message thread). */
+    void captureCues (std::vector<double>& hot, std::vector<double>& memory) const;
+
+private:
+    struct Command { Cmd c; int i; double d; };
+    void drainCommands();
+    void execute (const Command&);
+    double nearestBeat (double frame) const;
+    double floorBeat (double frame, double beats) const;
+    double beatLen() const;
+    double myPhase() const;
+    void setPos (double f);
+    double playPos() const;
+    void startAutoLoop (double beats);
+    void publish();
+    void renderResample (float* L, float* R, int n, double step);
+    void renderStretch (float* L, float* R, int n, double tempoRatio, double pitch);
+    bool readFrames (float* l, float* r, int n);      // forward integer read with loop wrap (stretch feed)
+
+    double deviceRate = 48000.0;
+    int maxBlock = 512;
+
+    // command queue (multi-producer via lock, single consumer)
+    juce::SpinLock pushLock;
+    juce::AbstractFifo fifo { 512 };
+    std::array<Command, 512> cmds;
+
+    // track hand-over
+    juce::SpinLock trackLock;
+    std::shared_ptr<Track> pending, retired, uiTrack;
+    std::unique_ptr<RubberBand::RubberBandStretcher> pendingStretcher, retiredStretcher;
+    bool hasPending = false;
+    std::shared_ptr<Track> cur;    // audio thread only
+
+    // audio-thread state (frames are in track samples)
+    double pos = 0, outPos = 0, cue = 0;
+    bool isPlaying = false, cueHeld = false, cueWasPaused = false;
+    int hotHeld = -1; bool hotHeldWasPaused = false;
+    std::array<double, numHotCues> hot {};
+    std::vector<double> memory; int memoryIndex = -1;
+    bool isLooping = false; double loopIn = -1, loopOut = -1;
+    bool reverseHeld = false, reverseLatched = false; double reverseStart = 0;
+    int searchDir = 0;
+    double scratchRate = 0, bend = 0, lastRate = 1.0;
+    bool wasExcursion = false; double slipPos = 0;
+    bool wasSyncing = false;
+    double baseRate = 1.0;
+    bool memoryDirty = true;
+    bool keyboardHeld = false;
+
+    // time-stretch
+    std::unique_ptr<RubberBand::RubberBandStretcher> rb;
+    bool rbActive = false;
+    int rbDiscard = 0;
+    juce::AudioBuffer<float> feed, discardBuf;
+
+    fx::BeatFx padFx;
+
+    mutable juce::SpinLock memLock;
+    std::vector<double> memoryOut;
+};

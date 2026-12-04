@@ -1,0 +1,407 @@
+#include "Engine.h"
+
+Engine::Engine()
+{
+    formats.registerBasicFormats();
+    for (int i = 0; i < 4; ++i) decks[(size_t) i] = std::make_unique<Deck> (i);
+    writerThread.startThread();
+    nullDriver.startThread();
+}
+
+void Engine::NullDriver::run()
+{
+    bool prepared = false;
+    juce::AudioBuffer<float> out (2, 512);
+    while (! threadShouldExit())
+    {
+        if (engine.realDeviceRunning.load()) { prepared = false; wait (100); continue; }
+        if (! prepared)
+        {
+            engine.sampleRate = 48000.0;
+            for (auto& b : engine.deckBuf) b.setSize (2, chunk);
+            engine.masterBuf.setSize (2, chunk); engine.cueBuf.setSize (2, chunk); engine.samplerBuf.setSize (2, chunk);
+            for (auto& d : engine.decks) d->prepare (48000.0, chunk);
+            for (auto& c : engine.channels) { c.eq.prepare (48000.0); c.colorFx.prepare (48000.0); }
+            engine.beatFx.prepare (48000.0, chunk);
+            engine.limiter.prepare ({ 48000.0, (juce::uint32) chunk, 2 });
+            prepared = true;
+        }
+        engine.processChunk (512);
+        wait (10);
+    }
+}
+
+Engine::~Engine()
+{
+    nullDriver.stopThread (2000);
+    shutdown();
+    writerThread.stopThread (2000);
+}
+
+void Engine::start (const juce::XmlElement* saved)
+{
+    // Prefer the DDJ-1000's own ASIO driver, then its WASAPI endpoint, then the default device.
+    juce::String err = deviceManager.initialise (0, 4, saved, true);
+    if (saved == nullptr)
+    {
+        auto tryType = [this] (const juce::String& typeName)
+        {
+            for (auto* type : deviceManager.getAvailableDeviceTypes())
+            {
+                if (! type->getTypeName().containsIgnoreCase (typeName)) continue;
+                type->scanForDevices();
+                for (auto& name : type->getDeviceNames (false))
+                    if (name.containsIgnoreCase ("DDJ-1000") || name.containsIgnoreCase ("DDJ1000"))
+                    {
+                        deviceManager.setCurrentAudioDeviceType (type->getTypeName(), true);
+                        auto setup = deviceManager.getAudioDeviceSetup();
+                        setup.outputDeviceName = name;
+                        setup.inputDeviceName = {};
+                        setup.useDefaultOutputChannels = false;
+                        setup.outputChannels.clear();
+                        setup.outputChannels.setRange (0, 4, true);
+                        setup.bufferSize = 256;
+                        return deviceManager.setAudioDeviceSetup (setup, true).isEmpty();
+                    }
+            }
+            return false;
+        };
+        if (! tryType ("ASIO")) tryType ("Windows Audio");
+    }
+    juce::ignoreUnused (err);
+    deviceManager.addAudioCallback (this);
+}
+
+void Engine::shutdown()
+{
+    stopRecording();
+    deviceManager.removeAudioCallback (this);
+    deviceManager.closeAudioDevice();
+}
+
+void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
+{
+    realDeviceRunning.store (true);
+    juce::Thread::sleep (30);   // let the null driver finish its block
+    sampleRate = dev->getCurrentSampleRate();
+    for (auto& b : deckBuf) b.setSize (2, chunk);
+    masterBuf.setSize (2, chunk);
+    cueBuf.setSize (2, chunk);
+    samplerBuf.setSize (2, chunk);
+    for (auto& d : decks) d->prepare (sampleRate, chunk);
+    for (auto& c : channels) { c.eq.prepare (sampleRate); c.colorFx.prepare (sampleRate); }
+    beatFx.prepare (sampleRate, chunk);
+    limiter.prepare ({ sampleRate, (juce::uint32) chunk, 2 });
+    limiter.setThreshold (-0.5f);
+    limiter.setRelease (80.0f);
+    load.reset (sampleRate, dev->getCurrentBufferSizeSamples());
+    numOutputs.store (dev->getActiveOutputChannels().countNumberOfSetBits());
+}
+
+void Engine::audioDeviceStopped() { realDeviceRunning.store (false); }
+
+void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* out, int numOut, int n,
+                                               const juce::AudioIODeviceCallbackContext&)
+{
+    juce::AudioProcessLoadMeasurer::ScopedTimer timer (load, n);
+    int done = 0;
+    while (done < n)
+    {
+        const int k = juce::jmin (chunk, n - done);
+        processChunk (k);
+
+        // route
+        const auto* mL = masterBuf.getReadPointer (0); const auto* mR = masterBuf.getReadPointer (1);
+        const auto* cL = cueBuf.getReadPointer (0);    const auto* cR = cueBuf.getReadPointer (1);
+        const bool split = routing.load() == 1 && numOut >= 2;
+        for (int ch = 0; ch < numOut; ++ch)
+        {
+            if (out[ch] == nullptr) continue;
+            float* o = out[ch] + done;
+            if (split)
+            {
+                if (ch == 0) for (int i = 0; i < k; ++i) o[i] = 0.5f * (cL[i] + cR[i]);
+                else if (ch == 1) for (int i = 0; i < k; ++i) o[i] = 0.5f * (mL[i] + mR[i]);
+                else juce::FloatVectorOperations::clear (o, k);
+            }
+            else if (ch < 2) juce::FloatVectorOperations::copy (o, ch == 0 ? mL : mR, k);
+            else if (ch < 4) juce::FloatVectorOperations::copy (o, ch == 2 ? cL : cR, k);
+            else juce::FloatVectorOperations::clear (o, k);
+        }
+
+        // record
+        if (recording.load())
+        {
+            const juce::ScopedTryLock sl (writerLock);
+            if (sl.isLocked() && writer != nullptr)
+            {
+                const float* chans[2] { mL, mR };
+                writer->write (chans, k);
+                recordedFrames.fetch_add (k);
+            }
+        }
+        done += k;
+    }
+    cpu.store ((float) load.getLoadAsProportion());
+}
+
+std::pair<float, float> Engine::xfGains() const
+{
+    const float x = crossfader.load();
+    const auto curve = xfCurve.load();
+    auto g = [curve] (float d)   // d: 0 = fully on this side, 1 = fully on the other side
+    {
+        if (curve == 0) return d < 0.97f ? 1.0f : 0.0f;                         // sharp (scratch)
+        if (curve == 2) return 1.0f - d;                                        // slow (linear)
+        return juce::jmin (1.0f, std::cos (d * juce::MathConstants<float>::halfPi) * 1.4142f);   // smooth
+    };
+    return { g (x), g (1.0f - x) };
+}
+
+SyncRef Engine::makeSyncRef()
+{
+    int m = -1;
+    for (int i = 0; i < 4; ++i)
+        if (decks[(size_t) i]->syncMaster.load() && decks[(size_t) i]->effBpm.load() > 0) { m = i; break; }
+    if (m < 0)
+    {
+        for (int i = 0; i < 4 && m < 0; ++i)
+            if (decks[(size_t) i]->playing.load() && ! decks[(size_t) i]->sync.load() && decks[(size_t) i]->effBpm.load() > 0) m = i;
+        for (int i = 0; i < 4 && m < 0; ++i)
+            if (decks[(size_t) i]->playing.load() && decks[(size_t) i]->effBpm.load() > 0) m = i;
+    }
+    syncMasterDeck.store (m);
+    SyncRef r;
+    if (m >= 0)
+    {
+        r.valid = true;
+        r.bpm = decks[(size_t) m]->effBpm.load();
+        r.phase = decks[(size_t) m]->phase.load();
+    }
+    return r;
+}
+
+void Engine::setSyncMaster (int deck)
+{
+    for (int i = 0; i < 4; ++i) decks[(size_t) i]->syncMaster.store (i == deck);
+}
+
+void Engine::keySync (int d)
+{
+    int m = syncMasterDeck.load();
+    if (m == d || m < 0)
+        for (int i = 0; i < 4; ++i) if (i != d && decks[(size_t) i]->track() != nullptr && decks[(size_t) i]->playing.load()) { m = i; break; }
+    if (m < 0 || m == d) return;
+    const int target = decks[(size_t) m]->effectiveKey();
+    auto& me = *decks[(size_t) d];
+    me.keyShift.store (0);
+    const int mine = me.effectiveKey();
+    if (target < 0 || mine < 0) return;
+    auto relMajor = [] (int k) { return k >= 12 ? (k % 12 + 3) % 12 : k; };
+    int diff = (relMajor (target) - relMajor (mine) + 12) % 12;
+    if (diff > 6) diff -= 12;
+    me.keyShift.store (diff);
+}
+
+void Engine::toggleSync (int d)
+{
+    auto& deck = *decks[(size_t) d];
+    const bool on = ! deck.sync.load();
+    deck.sync.store (on);
+}
+
+void Engine::processChunk (int n)
+{
+    masterBuf.clear(); cueBuf.clear(); samplerBuf.clear();
+    auto* mL = masterBuf.getWritePointer (0); auto* mR = masterBuf.getWritePointer (1);
+    auto* cL = cueBuf.getWritePointer (0);    auto* cR = cueBuf.getWritePointer (1);
+
+    const auto ref = makeSyncRef();
+    const auto [gA, gB] = xfGains();
+    const int bfCh = beatChannel.load();
+    const auto bfType = (fx::BeatType) beatType.load();
+    const double bfBeats = fx::beatFraction (beatFrac.load());
+    const float bfLevel = beatLevel.load();
+    const bool bfOn = beatOn.load();
+    const double refBpm = ref.valid ? ref.bpm : 120.0;
+    const auto colType = (fx::ColorType) colorType.load();
+
+    for (int d = 0; d < 4; ++d)
+    {
+        auto& deck = *decks[(size_t) d];
+        auto& ch = channels[(size_t) d];
+        auto* L = deckBuf[d].getWritePointer (0);
+        auto* R = deckBuf[d].getWritePointer (1);
+        deck.render (L, R, n, ref);
+        if (! ch.usbSource.load()) { juce::FloatVectorOperations::clear (L, n); juce::FloatVectorOperations::clear (R, n); }
+
+        // trim: 0..1 -> -24..+12 dB, 0.5 = 0 dB
+        const float t = ch.trim.load();
+        const float trimDb = t < 0.5f ? (t - 0.5f) * 48.0f : (t - 0.5f) * 24.0f;
+        const float trimG = juce::Decibels::decibelsToGain (trimDb);
+        juce::FloatVectorOperations::multiply (L, trimG, n);
+        juce::FloatVectorOperations::multiply (R, trimG, n);
+        ch.eq.process (L, R, n, ch.low.load(), ch.mid.load(), ch.hi.load());
+        const double deckBpm = deck.effBpm.load() > 0 ? deck.effBpm.load() : refBpm;
+        ch.colorFx.process (L, R, n, colType, ch.color.load(), deckBpm);
+
+        // PFL (pre-fader)
+        if (ch.cue.load())
+        {
+            juce::FloatVectorOperations::add (cL, L, n);
+            juce::FloatVectorOperations::add (cR, R, n);
+        }
+
+        // fader (slightly log taper) + crossfader
+        const float f = ch.fader.load();
+        float g = f * f * (3.0f - 2.0f * f);
+        const int xa = ch.xf.load();
+        if (xa == 0) g *= gA; else if (xa == 2) g *= gB;
+        juce::FloatVectorOperations::multiply (L, g, n);
+        juce::FloatVectorOperations::multiply (R, g, n);
+
+        if (bfCh == d) beatFx.process (L, R, n, bfType, bfBeats, bfLevel, bfOn, deckBpm);
+
+        float pk = 0;
+        for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (L[i]), std::abs (R[i]));
+        ch.peak.store (juce::jmax (pk, ch.peak.load() * 0.92f));
+        deck.peak.store (ch.peak.load());
+
+        juce::FloatVectorOperations::add (mL, L, n);
+        juce::FloatVectorOperations::add (mR, R, n);
+    }
+
+    // sampler
+    {
+        auto* sL = samplerBuf.getWritePointer (0); auto* sR = samplerBuf.getWritePointer (1);
+        const float vol = samplerVol.load();
+        for (auto& s : sampler)
+        {
+            {
+                const juce::SpinLock::ScopedTryLockType sl (s.lock);
+                if (sl.isLocked() && s.hasPending && s.retired == nullptr)
+                {
+                    s.retired = std::move (s.current);
+                    s.current = std::move (s.pending);
+                    s.hasPending = false;
+                    s.pos = 0;
+                    s.playing.store (false);
+                }
+            }
+            if (s.stop.exchange (0) != 0) s.playing.store (false);
+            if (s.trigger.exchange (0) != 0 && s.current != nullptr) { s.pos = 0; s.playing.store (true); }
+            if (! s.playing.load() || s.current == nullptr) continue;
+            const auto& a = s.current->audio;
+            const double step = s.current->sampleRate / sampleRate;
+            const auto* aL = a.getReadPointer (0); const auto* aR = a.getReadPointer (a.getNumChannels() > 1 ? 1 : 0);
+            const int len = a.getNumSamples();
+            for (int i = 0; i < n; ++i)
+            {
+                const int idx = (int) s.pos;
+                if (idx >= len - 1) { s.playing.store (false); break; }
+                const float fr = (float) (s.pos - idx);
+                sL[i] += (aL[idx] + fr * (aL[idx + 1] - aL[idx])) * vol;
+                sR[i] += (aR[idx] + fr * (aR[idx + 1] - aR[idx])) * vol;
+                s.pos += step;
+            }
+        }
+        if (bfCh == 6) beatFx.process (sL, sR, n, bfType, bfBeats, bfLevel, bfOn, refBpm);
+        if (samplerCue.load()) { juce::FloatVectorOperations::add (cL, sL, n); juce::FloatVectorOperations::add (cR, sR, n); }
+        juce::FloatVectorOperations::add (mL, sL, n);
+        juce::FloatVectorOperations::add (mR, sR, n);
+    }
+
+    // master: BEAT FX on MASTER is done by the DDJ-1000 hardware when it is connected
+    if (bfCh == 4 && ! hardwareMasterFx.load())
+        beatFx.process (mL, mR, n, bfType, bfBeats, bfLevel, bfOn, refBpm);
+    else if (bfCh == 5 || (bfCh == 4 && hardwareMasterFx.load()))
+        beatFx.process (mL, mR, n, bfType, bfBeats, bfLevel, false, refBpm);   // keep tails ringing out
+
+    const float mv = masterVol.load();
+    juce::FloatVectorOperations::multiply (mL, mv, n);
+    juce::FloatVectorOperations::multiply (mR, mv, n);
+    {
+        float* chans[2] { mL, mR };
+        juce::dsp::AudioBlock<float> block (chans, 2, (size_t) n);
+        limiter.process (juce::dsp::ProcessContextReplacing<float> (block));
+    }
+    float pl = 0, pr = 0;
+    for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (mL[i])); pr = juce::jmax (pr, std::abs (mR[i])); }
+    masterPeakL.store (juce::jmax (pl, masterPeakL.load() * 0.92f));
+    masterPeakR.store (juce::jmax (pr, masterPeakR.load() * 0.92f));
+
+    // headphones: CUE <-> MASTER
+    if (masterCue.load()) { juce::FloatVectorOperations::add (cL, mL, n); juce::FloatVectorOperations::add (cR, mR, n); }
+    const float hm = headMix.load();
+    const float gc = std::cos (hm * juce::MathConstants<float>::halfPi), gm = std::sin (hm * juce::MathConstants<float>::halfPi);
+    for (int i = 0; i < n; ++i)
+    {
+        cL[i] = juce::jlimit (-1.0f, 1.0f, cL[i] * gc + mL[i] * gm);
+        cR[i] = juce::jlimit (-1.0f, 1.0f, cR[i] * gc + mR[i] * gm);
+    }
+}
+
+bool Engine::loadSample (int slot, const juce::File& f)
+{
+    if (slot < 0 || slot >= 16) return false;
+    std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
+    if (r == nullptr || r->lengthInSamples <= 0 || r->lengthInSamples > (juce::int64) r->sampleRate * 120) return false;
+    auto s = std::make_shared<SamplerSlot::Sample>();
+    s->audio.setSize (2, (int) r->lengthInSamples);
+    r->read (&s->audio, 0, (int) r->lengthInSamples, 0, true, true);
+    if (r->numChannels == 1) s->audio.copyFrom (1, 0, s->audio, 0, 0, s->audio.getNumSamples());
+    s->sampleRate = r->sampleRate;
+    s->name = f.getFileNameWithoutExtension();
+    auto& slotRef = sampler[(size_t) slot];
+    for (int k = 0; k < 100; ++k)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl (slotRef.lock);
+            if (! slotRef.hasPending) { slotRef.pending = s; slotRef.hasPending = true; slotRef.ui = s; return true; }
+        }
+        juce::Thread::sleep (5);
+    }
+    return false;
+}
+
+void Engine::releaseRetired()
+{
+    for (auto& d : decks) d->releaseRetired();
+    for (auto& s : sampler)
+    {
+        std::shared_ptr<SamplerSlot::Sample> dead;
+        const juce::SpinLock::ScopedLockType sl (s.lock);
+        dead = std::move (s.retired);
+    }
+}
+
+bool Engine::startRecording (const juce::File& f)
+{
+    stopRecording();
+    f.getParentDirectory().createDirectory();
+    auto stream = f.createOutputStream();
+    if (stream == nullptr) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> os (stream.release());
+    auto* w = wav.createWriterFor (os.get(), sampleRate, 2, 24, {}, 0);
+    if (w == nullptr) return false;
+    os.release();
+    {
+        const juce::ScopedLock sl (writerLock);
+        writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w, writerThread, 1 << 17);
+    }
+    recordingFile = f;
+    recordedFrames.store (0);
+    recording.store (true);
+    return true;
+}
+
+void Engine::stopRecording()
+{
+    recording.store (false);
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> old;
+    {
+        const juce::ScopedLock sl (writerLock);
+        old = std::move (writer);
+    }
+}

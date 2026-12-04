@@ -1,0 +1,289 @@
+#include "Analysis.h"
+#include <juce_dsp/juce_dsp.h>
+#include <cmath>
+#include <cstring>
+#include <algorithm>
+
+namespace analysis
+{
+std::shared_ptr<Track> decode (const juce::File& f, juce::AudioFormatManager& fm, std::atomic<bool>* cancel)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0)
+        return {};
+
+    auto t = std::make_shared<Track>();
+    t->file = f;
+    t->sampleRate = reader->sampleRate;
+    const auto len = reader->lengthInSamples;
+    if (len > (juce::int64) reader->sampleRate * 60 * 60)   // > 1 hour: refuse (memory)
+        return {};
+    t->numFrames = len;
+    t->audio.setSize (2, (int) len);
+
+    const int chunk = 1 << 16;
+    juce::AudioBuffer<float> tmp ((int) juce::jmax (2u, reader->numChannels), chunk);
+    for (juce::int64 pos = 0; pos < len; pos += chunk)
+    {
+        if (cancel != nullptr && cancel->load())
+            return {};
+        const int n = (int) juce::jmin ((juce::int64) chunk, len - pos);
+        tmp.clear();
+        reader->read (&tmp, 0, n, pos, true, true);
+        t->audio.copyFrom (0, (int) pos, tmp, 0, 0, n);
+        t->audio.copyFrom (1, (int) pos, tmp, reader->numChannels > 1 ? 1 : 0, 0, n);
+    }
+    t->title = f.getFileNameWithoutExtension();
+    return t;
+}
+
+void computeWaveform (Track& t)
+{
+    const int cols = (int) (t.numFrames / Track::waveHop) + 1;
+    std::vector<float> lo ((size_t) cols, 0.0f), mi ((size_t) cols, 0.0f), hi ((size_t) cols, 0.0f);
+    const float a1 = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 220.0f / (float) t.sampleRate);
+    const float a2 = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 2600.0f / (float) t.sampleRate);
+    float l1 = 0, l1b = 0, l2 = 0, l2b = 0;
+    auto* L = t.audio.getReadPointer (0);
+    auto* R = t.audio.getReadPointer (1);
+    for (juce::int64 i = 0; i < t.numFrames; ++i)
+    {
+        const float x = 0.5f * (L[i] + R[i]);
+        l1 += a1 * (x - l1);  l1b += a1 * (l1 - l1b);
+        l2 += a2 * (x - l2);  l2b += a2 * (l2 - l2b);
+        const size_t c = (size_t) (i / Track::waveHop);
+        lo[c] = juce::jmax (lo[c], std::abs (l1b));
+        mi[c] = juce::jmax (mi[c], std::abs (l2b - l1b));
+        hi[c] = juce::jmax (hi[c], std::abs (x - l2b));
+    }
+    float peak = 1.0e-4f;
+    for (int c = 0; c < cols; ++c)
+        peak = juce::jmax (peak, lo[(size_t) c] + mi[(size_t) c] + hi[(size_t) c] * 0.7f);
+    auto q = [peak] (float v) { return (uint8_t) juce::jlimit (0, 255, (int) std::lround (255.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, v / peak * 1.35f)))); };
+    t.wLow.resize ((size_t) cols); t.wMid.resize ((size_t) cols); t.wHigh.resize ((size_t) cols);
+    for (size_t c = 0; c < (size_t) cols; ++c)
+    {
+        t.wLow[c] = q (lo[c]);
+        t.wMid[c] = q (mi[c]);
+        t.wHigh[c] = q (hi[c] * 0.8f);
+    }
+}
+
+// ---------------------------------------------------------------- beats
+namespace
+{
+    float interp (const std::vector<float>& v, double idx)
+    {
+        if (idx < 0) return 0.0f;
+        const size_t i = (size_t) idx;
+        if (i + 1 >= v.size()) return 0.0f;
+        const float f = (float) (idx - (double) i);
+        return v[i] + f * (v[i + 1] - v[i]);
+    }
+}
+
+void detectBeats (Track& t, double minBpm)
+{
+    // onset envelope from two bands (kick region + full band), log energy flux
+    const int hop = juce::jmax (256, (int) std::lround (t.sampleRate / 172.0));  // ~172 frames/s
+    const double fps = t.sampleRate / hop;
+    const int frames = (int) (t.numFrames / hop);
+    if (frames < 200) return;
+
+    std::vector<float> onset ((size_t) frames, 0.0f);
+    const float aLow = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 150.0f / (float) t.sampleRate);
+    float lp = 0, lp2 = 0, prevLow = 0, prevFull = 0;
+    auto* L = t.audio.getReadPointer (0);
+    auto* R = t.audio.getReadPointer (1);
+    for (int f = 0; f < frames; ++f)
+    {
+        double eLow = 0, eFull = 0;
+        for (int k = 0; k < hop; ++k)
+        {
+            const juce::int64 i = (juce::int64) f * hop + k;
+            const float x = 0.5f * (L[i] + R[i]);
+            lp += aLow * (x - lp);  lp2 += aLow * (lp - lp2);
+            eLow += lp2 * lp2;
+            eFull += x * x;
+        }
+        const float lowDb = (float) std::log10 (1.0e-9 + eLow / hop);
+        const float fullDb = (float) std::log10 (1.0e-9 + eFull / hop);
+        onset[(size_t) f] = 2.0f * juce::jmax (0.0f, lowDb - prevLow) + juce::jmax (0.0f, fullDb - prevFull);
+        prevLow = lowDb; prevFull = fullDb;
+    }
+    // remove the local mean so sustained loud parts don't dominate
+    {
+        std::vector<float> o2 (onset.size());
+        const int w = (int) fps / 2;
+        double acc = 0;
+        for (int i = 0; i < frames; ++i)
+        {
+            acc += onset[(size_t) i];
+            if (i >= 2 * w) acc -= onset[(size_t) (i - 2 * w)];
+            const int centre = i - w;
+            if (centre >= 0) o2[(size_t) centre] = juce::jmax (0.0f, onset[(size_t) centre] - (float) (acc / (2 * w)));
+        }
+        onset.swap (o2);
+    }
+
+    auto score = [&] (double bpm)
+    {
+        const double lag = 60.0 * fps / bpm;
+        double s = 0;
+        const int step = 2;
+        for (int i = 0; i < frames; i += step)
+        {
+            const float o = onset[(size_t) i];
+            if (o <= 0) continue;
+            s += o * (interp (onset, i + lag) + 0.5f * interp (onset, i + 2 * lag) + 0.35f * interp (onset, i + 4 * lag));
+        }
+        return s;
+    };
+
+    double best = 0, bestScore = -1;
+    for (double bpm = minBpm; bpm < 2 * minBpm; bpm += 0.25)
+    {
+        // gentle prior around house / club tempos
+        const double prior = std::exp (-0.5 * std::pow (std::log2 (bpm / 124.0) / 0.6, 2.0));
+        const double s = score (bpm) * (0.75 + 0.25 * prior);
+        if (s > bestScore) { bestScore = s; best = bpm; }
+    }
+    // refine with a whole-track comb: the tempo whose beat grid lines up with the most onsets, at its best phase
+    auto comb = [&] (double bpm, double& bestPhaseOut)
+    {
+        const double period = 60.0 * fps / bpm;
+        double bestS = -1;
+        for (double ph = 0; ph < period; ph += 0.5)
+        {
+            double s = 0;
+            for (double x = ph; x < frames - 1; x += period)
+                s += interp (onset, x);
+            if (s > bestS) { bestS = s; bestPhaseOut = ph; }
+        }
+        return bestS;
+    };
+    double refined = best, refScore = -1, ph = 0;
+    for (double bpm = best - 0.4; bpm <= best + 0.4; bpm += 0.02)
+    {
+        const double s = comb (bpm, ph);
+        if (s > refScore) { refScore = s; refined = bpm; }
+    }
+    for (double bpm = refined - 0.02; bpm <= refined + 0.02; bpm += 0.002)
+    {
+        const double s = comb (bpm, ph);
+        if (s > refScore) { refScore = s; refined = bpm; }
+    }
+    if (std::abs (refined - std::round (refined)) < 0.05) refined = std::round (refined);
+    else refined = std::round (refined * 100.0) / 100.0;
+
+    // grid phase at the final tempo (sub-frame)
+    const double period = 60.0 * fps / refined;
+    double bestPhase = 0, bestP = -1;
+    for (double p = 0; p < period; p += 0.1)
+    {
+        double s = 0;
+        for (double x = p; x < frames - 1; x += period)
+            s += interp (onset, x);
+        if (s > bestP) { bestP = s; bestPhase = p; }
+    }
+    t.bpm = refined;
+    t.firstBeat = juce::jmax (0.0, bestPhase / fps);
+    if (t.firstBeat > 60.0 / refined - 0.03) t.firstBeat = juce::jmax (0.0, t.firstBeat - 60.0 / refined);
+}
+
+// ---------------------------------------------------------------- key
+void detectKey (Track& t)
+{
+    // mono, decimated to ~11 kHz
+    const int dec = juce::jmax (1, (int) std::lround (t.sampleRate / 11025.0));
+    const double sr = t.sampleRate / dec;
+    const juce::int64 n = t.numFrames / dec;
+    if (n < 8192) return;
+    std::vector<float> mono ((size_t) n);
+    auto* L = t.audio.getReadPointer (0);
+    auto* R = t.audio.getReadPointer (1);
+    float lp = 0;
+    const float a = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 4000.0f / (float) t.sampleRate);
+    for (juce::int64 i = 0, j = 0; j < n; ++j)
+        for (int k = 0; k < dec; ++k, ++i)
+        {
+            lp += a * (0.5f * (L[i] + R[i]) - lp);
+            if (k == 0) mono[(size_t) j] = lp;
+        }
+
+    constexpr int order = 12, size = 1 << order;
+    juce::dsp::FFT fft (order);
+    juce::dsp::WindowingFunction<float> win (size, juce::dsp::WindowingFunction<float>::hann);
+    std::vector<float> buf (2 * size);
+    double chroma[12] = {};
+    const juce::int64 hop = size;
+    for (juce::int64 start = 0; start + size < n; start += hop)
+    {
+        std::fill (buf.begin(), buf.end(), 0.0f);
+        std::copy (mono.begin() + start, mono.begin() + start + size, buf.begin());
+        win.multiplyWithWindowingTable (buf.data(), size);
+        fft.performFrequencyOnlyForwardTransform (buf.data());
+        double frame[12] = {};
+        for (int b = 1; b < size / 2; ++b)
+        {
+            const double f = b * sr / size;
+            if (f < 100.0 || f > 2500.0) continue;          // skip the kick / sub region and the hats
+            const double midi = 69.0 + 12.0 * std::log2 (f / 440.0);
+            if (std::abs (midi - std::round (midi)) > 0.3) continue;
+            const int pc = ((int) std::lround (midi) % 12 + 12) % 12;
+            frame[pc] += std::sqrt ((double) buf[(size_t) b]);
+        }
+        double mx = 1.0e-9;
+        for (auto v : frame) mx = juce::jmax (mx, v);
+        for (int i = 0; i < 12; ++i) chroma[i] += frame[i] / mx;
+    }
+
+    static const double major[12] { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+    static const double minor[12] { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+    auto corr = [&] (const double* prof, int root)
+    {
+        double mx = 0, my = 0;
+        for (int i = 0; i < 12; ++i) { mx += chroma[i]; my += prof[i]; }
+        mx /= 12; my /= 12;
+        double sxy = 0, sxx = 0, syy = 0;
+        for (int i = 0; i < 12; ++i)
+        {
+            const double x = chroma[(i + root) % 12] - mx, y = prof[i] - my;
+            sxy += x * y; sxx += x * x; syy += y * y;
+        }
+        return sxy / std::sqrt (sxx * syy + 1e-12);
+    };
+    double best = -2; int key = -1;
+    for (int r = 0; r < 12; ++r)
+    {
+        const double cM = corr (major, r), cm = corr (minor, r);
+        if (cM > best) { best = cM; key = r; }
+        if (cm > best) { best = cm; key = r + 12; }
+    }
+    t.key = key;
+}
+
+juce::String keyName (int key)
+{
+    if (key < 0) return "-";
+    static const char* names[] { "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    return juce::String (names[key % 12]) + (key >= 12 ? "m" : "");
+}
+
+juce::String camelot (int key)
+{
+    if (key < 0) return "-";
+    const int pc = key % 12;
+    const bool isMinor = key >= 12;
+    const int rel = isMinor ? (pc + 3) % 12 : pc;
+    const int num = ((rel * 7) % 12 + 7) % 12 + 1;
+    return juce::String (num) + (isMinor ? "A" : "B");
+}
+
+int shiftKey (int key, int semitones)
+{
+    if (key < 0) return -1;
+    const int pc = ((key % 12 + semitones) % 12 + 12) % 12;
+    return pc + (key >= 12 ? 12 : 0);
+}
+}

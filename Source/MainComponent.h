@@ -1,0 +1,44 @@
+#pragma once
+#include "DeckView.h"
+#include "MixerView.h"
+#include "LibraryView.h"
+#include "Ddj1000.h"
+#include <juce_audio_utils/juce_audio_utils.h>
+
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
+{
+public:
+    MainComponent();
+    ~MainComponent() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+private:
+    void timerCallback() override;
+    void loadToDeck (int deck, const juce::File&, bool fromController);
+    int pickFreeDeck() const;
+    void setDeckCount (int);
+    void openSettings();
+    void toggleRecording();
+    void saveCues (int deck);
+
+    VegaLookAndFeel lnf;
+    juce::ApplicationProperties props;
+    Engine engine;
+    Library library;
+    Ddj1000 ctl { engine };
+    WaveformStack waves { engine };
+    std::array<std::unique_ptr<DeckView>, 4> deckViews;
+    MixerView mixer { engine };
+    LibraryView libraryView { library, engine };
+    ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
+            libraryBig { "LIBRARY", Theme::accent };
+    juce::ThreadPool pool { 2 };
+    juce::VBlankAttachment vblank;
+    int deckCount = 2;
+    bool bigLibrary = false;
+    juce::Rectangle<int> topBar;
+    std::array<juce::uint32, 4> noticeUntil {};
+};

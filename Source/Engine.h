@@ -1,0 +1,109 @@
+#pragma once
+#include "Deck.h"
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+
+/** One sampler slot (16 slots, shared by all decks like the DDJ-1000 SAMPLER pads). */
+struct SamplerSlot
+{
+    struct Sample { juce::AudioBuffer<float> audio; double sampleRate = 44100.0; juce::String name; };
+    std::shared_ptr<Sample> pending, retired, current;   // current: audio thread
+    std::shared_ptr<Sample> ui;                          // message thread
+    bool hasPending = false;
+    juce::SpinLock lock;
+    std::atomic<int> trigger { 0 }, stop { 0 };
+    std::atomic<bool> playing { false };
+    double pos = 0;
+};
+
+class Engine : public juce::AudioIODeviceCallback
+{
+public:
+    Engine();
+    ~Engine() override;
+
+    void start (const juce::XmlElement* savedDeviceState);
+    void shutdown();
+
+    juce::AudioDeviceManager deviceManager;
+    juce::AudioFormatManager formats;
+    std::array<std::unique_ptr<Deck>, 4> decks;
+
+    struct Channel
+    {
+        std::atomic<float> trim { 0.5f }, hi { 0.5f }, mid { 0.5f }, low { 0.5f }, color { 0.5f }, fader { 1.0f }, peak { 0.0f };
+        std::atomic<bool> cue { false };
+        std::atomic<int> xf { 1 };           // 0 = A, 1 = THRU, 2 = B
+        std::atomic<bool> usbSource { true }; // false: channel set to LINE / PHONO / USB B on the controller (hardware plays it)
+        fx::DjEq eq;
+        fx::ColorFx colorFx;
+    };
+    std::array<Channel, 4> channels;
+
+    std::atomic<float> crossfader { 0.5f }, headMix { 0.5f }, samplerVol { 0.8f }, masterVol { 1.0f };
+    std::atomic<bool> masterCue { false }, samplerCue { false };
+    std::atomic<int> colorType { 0 };        // fx::ColorType, FILTER by default
+    std::atomic<int> xfCurve { 1 };          // 0 sharp cut, 1 smooth (constant power), 2 slow
+
+    // BEAT FX unit
+    std::atomic<int> beatType { 1 }, beatFrac { 5 }, beatChannel { 4 };   // channel: 0-3 CH1-4, 4 MASTER, 5 MIC, 6 SAMPLER
+    std::atomic<float> beatLevel { 0.5f };
+    std::atomic<bool> beatOn { false };
+    std::atomic<bool> hardwareMasterFx { false };   // DDJ-1000 connected: it runs BEAT FX on MASTER itself
+
+    // output routing
+    std::atomic<int> routing { 0 };          // 0 auto (4 outs: master 1/2 + phones 3/4), 1 split mono (phones L / master R)
+    std::atomic<float> masterPeakL { 0 }, masterPeakR { 0 }, cpu { 0 };
+    std::atomic<int> syncMasterDeck { -1 };
+    std::atomic<int> numOutputs { 0 };
+
+    std::array<SamplerSlot, 16> sampler;
+    bool loadSample (int slot, const juce::File&);
+    void releaseRetired();                   // message thread timer
+
+    // recording
+    bool startRecording (const juce::File&);
+    void stopRecording();
+    bool isRecording() const { return recording.load(); }
+    double recordingSeconds() const { return recordedFrames.load() / juce::jmax (1.0, sampleRate); }
+    juce::File recordingFile;
+
+    void setSyncMaster (int deck);           // -1 = automatic
+    void keySync (int deck);                 // message thread: match this deck's key to the sync master
+    void toggleSync (int deck);
+    double getSampleRate() const { return sampleRate; }
+
+    // AudioIODeviceCallback
+    void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
+                                           const juce::AudioIODeviceCallbackContext&) override;
+    void audioDeviceAboutToStart (juce::AudioIODevice*) override;
+    void audioDeviceStopped() override;
+
+private:
+    void processChunk (int n);
+    SyncRef makeSyncRef();
+    std::pair<float, float> xfGains() const;
+
+    double sampleRate = 48000.0;
+    static constexpr int chunk = 512;
+    juce::AudioBuffer<float> deckBuf[4], masterBuf, cueBuf, samplerBuf;
+    fx::BeatFx beatFx;
+    juce::dsp::Limiter<float> limiter;
+    juce::AudioProcessLoadMeasurer load;
+
+    // keeps decks loading / the UI alive when no audio device is open (e.g. controller unplugged)
+    struct NullDriver : juce::Thread
+    {
+        explicit NullDriver (Engine& e) : juce::Thread ("Vega DJ null audio"), engine (e) {}
+        void run() override;
+        Engine& engine;
+    };
+    NullDriver nullDriver { *this };
+    std::atomic<bool> realDeviceRunning { false };
+
+    juce::TimeSliceThread writerThread { "Vega DJ recorder" };
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+    juce::CriticalSection writerLock;
+    std::atomic<bool> recording { false };
+    std::atomic<juce::int64> recordedFrames { 0 };
+};

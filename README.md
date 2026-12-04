@@ -1,0 +1,93 @@
+# Vega Productions DJ
+
+DJ software built around the **Pioneer DDJ-1000**. It uses the VEGA FL49 skin (matte black knobs, pointer line, dotted scale ring) with a djay Pro 6 style colour palette: near-black canvas, blue / orange / green / purple decks and frequency-coloured waveforms.
+
+Stage 1: the core DJ engine with full DDJ-1000 control.
+
+![Vega Productions DJ](docs/screenshot.png)
+
+## What's in it
+
+**Decks (2 or 4)**
+- Scrolling 3-band colour waveforms, beat-aligned by tempo. Each one has a beat grid, bar and phrase lines, hot cue flags, loop shading, a slip "ghost" playhead and a phrase counter.
+- Full-track overview with click-to-seek and a red end-of-track warning.
+- Automatic BPM, beat grid and key detection (shown as Camelot and colour-coded), cached per file.
+- KEY LOCK (Rubber Band time-stretch), KEY SHIFT ±12 and KEY SYNC (matches the master deck's key).
+- SYNC with tempo and beat-phase lock. The sync master is chosen automatically, or set it with SHIFT+SYNC (right-click SYNC on screen).
+- Tempo ranges ±6 / ±10 / ±16 % / WIDE, plus a slider.
+- CDJ-style CUE: set or preview while paused, back-cue while playing.
+- 16 hot cues per track (A–P, quantized). They're saved with the track.
+- Memory cues: MEMORY stores a cue, SHIFT+SEARCH calls it, SHIFT+MEMORY deletes it.
+- Loops: IN·1/2X, OUT·2X, 4 BEAT/EXIT, RELOOP, and loop in/out adjustment with the jog.
+- Beat jump, SLIP, SLIP REVERSE (cancels after 8 beats), reverse latch, and VINYL mode for scratching, bending and search.
+- Beat grid editing on the jog: SHIFT+top changes the interval, SHIFT+outer ring slides the grid.
+
+**Mixer (4 channels, in DDJ-1000 order CH3 CH1 CH2 CH4)**
+- TRIM, 3-band isolator EQ with full kill, PFL CUE, channel fader, crossfader assign (A/THRU/B) and meters.
+- SOUND COLOR FX: D-ECHO, PITCH, NOISE and FILTER on every channel.
+- Crossfader curves: sharp, smooth or slow.
+- Headphones CUE/MASTER mix, MASTER CUE, SAMPLER CUE, and a master limiter.
+
+**BEAT FX** (all 14 from the DDJ-1000): LOW CUT ECHO, ECHO, MT DELAY, SPIRAL, REVERB, TRANS, ENIGMA JET, FLANGER, PHASER, PITCH, SLIP ROLL, ROLL, MOBIUS SAW and MOBIUS TRI.
+- Beat values run from 1/16 to 16 and are tempo-synced.
+- They can go on CH1–4 or the SAMPLER. When the DDJ-1000 is plugged in, its own hardware Beat FX handle MASTER (this is how the unit works with MIDI software).
+
+**Performance pads (all 8 modes, both pages)**
+- HOT CUE (A–H / I–P)
+- BEAT LOOP (SHIFT = momentary roll)
+- BEAT JUMP (±1 to ±128 beats)
+- SAMPLER (16 slots)
+- KEYBOARD
+- KEY SHIFT
+- PAD FX 1 / PAD FX 2 (momentary rolls, echoes, trans, reverb, flanger and more)
+
+**Library**
+- Music folders, search (title, artist, BPM, key), sortable columns and History.
+- Analyse all, ID3 tags, drag and drop onto decks and sampler slots.
+- Browse with the rotary selector and press LOAD. The software refuses to load onto a playing deck from the controller, for gig safety.
+
+**Recording**
+- The master output is recorded to a 24-bit WAV in `Documents\Vega Productions DJ Recordings`.
+
+**Controller feedback**
+- Every button LED, pad colours, pad-mode LEDs and channel level meters.
+- Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
+
+## Setting up the DDJ-1000
+
+1. Install Pioneer's **DDJ-1000 driver** (from pioneerdj.com).
+2. Plug in the DDJ-1000 and start Vega Productions DJ. It picks the **DDJ-1000 ASIO** driver by itself. Master plays on outputs 1/2 and headphones on 3/4.
+3. If the audio looks wrong, open **SETTINGS** and choose the DDJ-1000 device there.
+4. The top bar shows a green dot when the controller is connected.
+
+SETTINGS also has:
+- **Jog resolution**: if scratching feels too fast or too slow, try 720 or 2048 instead of the default 1024.
+- **Crossfader curve**
+- **Output routing**: split-mono headphones for a 2-output interface.
+
+## Building
+
+The GitHub Actions workflow builds the Windows app and the installer on every push to `main` and publishes them as a release. It runs a headless engine self-test first, covering BPM/grid/key detection, key lock, tempo, loops, cues, sync and every effect.
+
+To build locally with Visual Studio 2022:
+
+```
+cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --target VegaDJ
+```
+
+Add `-DJUCE_DIR=C:/path/to/JUCE` to use your own JUCE 8 checkout. For ASIO, add `-DVEGA_ASIO=ON -DASIO_SDK_DIR=C:/path/to/asiosdk`.
+
+## Not in this stage (planned)
+
+- **Neural Mix stems.** A Demucs-style separator exists in VEGA FL49 and can be brought over.
+- **Phrase detection, Phrase Sync and Pre-Trigger.**
+- **Automix.**
+- **Playlists and crates.**
+- **MIDI Learn.**
+- **Streaming services:** Apple Music and Spotify license their catalogues only to partner DJ apps. TIDAL, SoundCloud and Beatport need partner API keys.
+
+## Notes
+
+- The pad colour numbers sent to the DDJ-1000 follow Pioneer's colour order but haven't been checked on a unit. You can adjust them in `Source/Ddj1000.cpp` (`pioneerColour`).
+- Licence: GPL v3 (it uses JUCE and the Rubber Band Library). See THIRD_PARTY.md.
