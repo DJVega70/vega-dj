@@ -542,26 +542,54 @@ juce::Image ArtworkCache::load (const juce::File& f)
     return {};
 }
 
+ArtworkCache::ArtworkCache() : juce::Thread ("Vega DJ artwork") { startThread (juce::Thread::Priority::low); }
+ArtworkCache::~ArtworkCache() { alive->store (false); signalThreadShouldExit(); wake.signal(); stopThread (3000); }
+
 juce::Image ArtworkCache::get (const juce::File& f, int size)
 {
     const auto key = f.getFullPathName() + "|" + juce::String (size);
     if (auto it = cache.find (key); it != cache.end()) return it->second;
-    juce::Image img;
-    const auto key0 = f.getFullPathName() + "|full";
-    juce::Image full;
-    if (auto it = cache.find (key0); it != cache.end()) full = it->second;
-    else
     {
-        full = load (f);
-        if (full.isValid()) full = full.rescaled (256, 256, juce::Graphics::highResamplingQuality);
-        cache[key0] = full;
-        order.push_back (key0);
+        const juce::ScopedLock sl (qLock);
+        if (queued.insert (key).second)
+        {
+            queue.push_front ({ f, size });
+            // scrolled past: drop the oldest requests
+            while (queue.size() > 48) { queued.erase (queue.back().first.getFullPathName() + "|" + juce::String (queue.back().second)); queue.pop_back(); }
+        }
     }
-    if (full.isValid()) img = full.rescaled (size, size, juce::Graphics::mediumResamplingQuality);
-    cache[key] = img;
-    order.push_back (key);
-    while (order.size() > 1200) { cache.erase (order.front()); order.pop_front(); }
-    return img;
+    wake.signal();
+    return {};
+}
+
+void ArtworkCache::run()
+{
+    while (! threadShouldExit())
+    {
+        std::pair<juce::File, int> job;
+        {
+            const juce::ScopedLock sl (qLock);
+            if (! queue.empty()) { job = queue.front(); queue.pop_front(); }
+        }
+        if (job.first == juce::File()) { wake.wait (500); continue; }
+        auto full = load (job.first);
+        juce::Image img;
+        if (full.isValid())
+        {
+            img = full.rescaled (job.second, job.second, juce::Graphics::mediumResamplingQuality);
+            img.duplicateIfShared();
+        }
+        const auto key = job.first.getFullPathName() + "|" + juce::String (job.second);
+        juce::MessageManager::callAsync ([this, key, img, alive = alive]
+        {
+            if (! alive->load()) return;
+            cache[key] = img;
+            order.push_back (key);
+            while (order.size() > 1500) { cache.erase (order.front()); order.pop_front(); }
+            { const juce::ScopedLock sl (qLock); queued.erase (key); }
+            if (onLoaded) onLoaded();
+        });
+    }
 }
 
 // =====================================================================  rekordbox import

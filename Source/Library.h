@@ -4,6 +4,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include <deque>
 #include <map>
+#include <set>
 
 struct TrackInfo
 {
@@ -23,15 +24,26 @@ struct Playlist
     std::vector<juce::File> files;
 };
 
-/** Embedded cover art (ID3 APIC, FLAC PICTURE) or cover.jpg / folder.jpg next to the file. Message thread only. */
-class ArtworkCache
+/** Embedded cover art (ID3 APIC, FLAC PICTURE) or cover.jpg / folder.jpg next to the file.
+    get() never blocks: it returns what is cached (or an empty image) and loads the rest on a background thread,
+    then calls onLoaded on the message thread. Message thread only. */
+class ArtworkCache : private juce::Thread
 {
 public:
+    ArtworkCache();
+    ~ArtworkCache() override;
     juce::Image get (const juce::File&, int size);
     static juce::Image load (const juce::File&);
+    std::function<void()> onLoaded;
 private:
-    std::map<juce::String, juce::Image> cache;
+    void run() override;
+    std::map<juce::String, juce::Image> cache;      // key: path|size (an invalid image = no artwork)
     std::deque<juce::String> order;
+    juce::CriticalSection qLock;
+    std::deque<std::pair<juce::File, int>> queue;   // newest first
+    std::set<juce::String> queued;
+    juce::WaitableEvent wake;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
 };
 
 /** Music folders, the scanned track list, and the analysis cache (BPM / grid / key / cues per file). */

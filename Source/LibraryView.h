@@ -56,6 +56,7 @@ public:
     std::function<void (const juce::Array<juce::File>&)> onPrepareStems;
     std::function<void (int playlist)> onExportUsb;     // -1: choose in the dialog
     void rebuild();
+    void repaintRows() { table.repaint(); }
     void showSuggestions() { selectSource ({ SourceType::suggested, 0 }); }
 
     // drops on playlists in the side list
@@ -92,6 +93,7 @@ private:
     int sourceRowAt (juce::Point<int> posInThis) const;
     juce::Array<juce::File> selectedFiles() const;
     void showTrackMenu (int row);
+    bool dirty = false; int lastViewY = -1; juce::uint32 lastScroll = 0, ticks = 0;
     void dropFilesOnRow (int row, const juce::Array<juce::File>&);
 
     struct SourcesModel : juce::ListBoxModel

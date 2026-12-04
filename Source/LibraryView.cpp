@@ -196,19 +196,31 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
     library.addChangeListener (this);
     buildSources();
     rebuild();
-    startTimer (1500);
+    startTimer (250);
 }
 
 LibraryView::~LibraryView() { library.removeChangeListener (this); }
 
 void LibraryView::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    buildSources();
-    rebuild();
+    dirty = true;   // batched in timerCallback: background analysis sends one of these per track
 }
 
 void LibraryView::timerCallback()
 {
+    const auto now = juce::Time::getMillisecondCounter();
+    if (auto* vp = table.getViewport())
+        if (vp->getViewPositionY() != lastViewY) { lastViewY = vp->getViewPositionY(); lastScroll = now; }
+    // don't rebuild the list under the mouse while scrolling; otherwise at most 4 times a second
+    if (dirty && now - lastScroll > 600)
+    {
+        dirty = false;
+        const int y = lastViewY;
+        buildSources();
+        rebuild();
+        if (auto* vp = table.getViewport()) if (y >= 0) vp->setViewPosition (vp->getViewPositionX(), y);
+    }
+    if (++ticks % 6 != 0) return;
     if (current.type != SourceType::suggested || ! suggestRef) return;
     const auto r = suggestRef();
     if (r.file != lastRef.file || std::abs (r.bpm - lastRef.bpm) > 0.5 || r.key != lastRef.key) rebuild();
@@ -338,9 +350,10 @@ void LibraryView::rebuild()
         });
     }
     table.updateContent();
+    // keep the selection without scrolling the list to it (the list mustn't jump while you browse)
     for (int i = 0; i < (int) rows.size(); ++i)
-        if (rows[(size_t) i].file == keep) { table.selectRow (i); break; }
-    if (table.getSelectedRow() < 0 && ! rows.empty()) table.selectRow (0);
+        if (rows[(size_t) i].file == keep) { table.selectRow (i, true); break; }
+    if (table.getSelectedRow() < 0 && ! rows.empty()) table.selectRow (0, true);
     repaint();
 }
 
