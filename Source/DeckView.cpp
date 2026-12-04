@@ -688,8 +688,66 @@ void DeckView::paint (juce::Graphics& g)
     drawJog (g, jogArea);
 }
 
+void DeckView::showPrepMenu()
+{
+    auto t = deck.track();
+    if (t == nullptr) return;
+    juce::PopupMenu m;
+    m.addSectionHeader ("TRACK PREP");
+    m.addItem (1, "Auto hot cues on phrase starts (A-H)", ! t->phrases.empty());
+    m.addItem (2, "Clear all hot cues");
+    m.addSeparator();
+    m.addSectionHeader ("BEAT GRID");
+    m.addItem (10, "Halve BPM  (" + juce::String (t->bpm * 0.5, 2) + ")", ! t->usesMap());
+    m.addItem (11, "Double BPM  (" + juce::String (t->bpm * 2.0, 2) + ")", ! t->usesMap());
+    m.addItem (14, "BPM -0.01");
+    m.addItem (15, "BPM +0.01");
+    m.addItem (12, "Move grid 10 ms earlier");
+    m.addItem (13, "Move grid 10 ms later");
+    m.addItem (16, "SET 1.1 here (playhead = bar 1, beat 1)");
+    m.addItem (20, "Fluid grid (follows a live drummer)", ! t->beatMap.empty(), t->usesMap());
+    m.showMenuAsync ({}, [this, t] (int r)
+    {
+        using C = Deck::Cmd;
+        switch (r)
+        {
+            case 1:
+            {
+                // one cue per phrase change, in order: INTRO, the first UP, the first CHORUS ... up to 8
+                std::vector<double> at;
+                at.push_back (juce::jmax (0.0, t->timeAtBeat (std::ceil (t->beatAt (0.0) / 4.0 - 1.0e-6) * 4.0)));
+                int lastKind = -1;
+                for (auto& ph : t->phrases)
+                {
+                    if (ph.kind != lastKind && ph.start > at.back() + 1.0) at.push_back (ph.start);
+                    lastKind = ph.kind;
+                    if (at.size() >= 8) break;
+                }
+                for (int i = 0; i < 8; ++i) deck.post (C::hotSet, i, i < (int) at.size() ? at[(size_t) i] : -1.0);
+                break;
+            }
+            case 2: for (int i = 0; i < Deck::numHotCues; ++i) deck.post (C::hotSet, i, -1.0); break;
+            case 10: deck.post (C::gridScale, 0, 0.5); break;
+            case 11: deck.post (C::gridScale, 0, 2.0); break;
+            case 12: deck.post (C::gridSlide, 0, -10.0); break;
+            case 13: deck.post (C::gridSlide, 0, 10.0); break;
+            case 14: deck.post (C::gridBpm, 0, -1.0); break;
+            case 15: deck.post (C::gridBpm, 0, 1.0); break;
+            case 16: deck.post (C::gridDownbeat); break;
+            case 20: t->fluid.store (! t->fluid.load()); deck.gridCounter.fetch_add (1); break;
+            default: break;
+        }
+        repaint();
+    });
+}
+
 void DeckView::mouseDown (const juce::MouseEvent& e)
 {
+    if (headerArea.contains (e.getPosition()) && (e.mods.isPopupMenu() || e.x < headerArea.getX() + headerArea.getWidth() / 3))
+    {
+        showPrepMenu();
+        return;
+    }
     if (padLabelArea.contains (e.getPosition()))
     {
         if (e.x > padLabelArea.getRight() - 40)

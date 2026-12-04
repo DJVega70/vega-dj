@@ -77,6 +77,18 @@ public:
     struct Suggestion { TrackInfo info; double score; juce::String why; };
     std::vector<Suggestion> suggest (double bpm, int key, int energy, const juce::File& exclude, int max = 60) const;
 
+    // ---- rekordbox import + library tools (message thread)
+    struct ImportResult { int tracks = 0, grids = 0, fluid = 0, cues = 0, playlists = 0, missing = 0; juce::Array<juce::File> addedFolders; juce::String error; };
+    /** Reads a rekordbox collection XML (File > Export Collection in xml format): grids (incl. variable tempo), hot cues,
+        memory cues, key, rating, colour, playlists. Folders holding the tracks are added as music folders. */
+    ImportResult importRekordbox (const juce::File& xml);
+    /** Same track more than once (same artist + title, or same file name and size). */
+    std::vector<std::vector<TrackInfo>> findDuplicates() const;
+    /** Files used by playlists or the analysis cache that are no longer on disk. */
+    std::vector<TrackInfo> missingFiles() const;
+    /** Looks for moved files (same file name, same size when known) under a folder and repoints playlists, cues and grids. */
+    int relocate (const juce::File& searchRoot);
+
     ArtworkCache artwork;
 
     static bool isAudioFile (const juce::File&);

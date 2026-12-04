@@ -79,6 +79,7 @@ public:
 
 private:
     void layoutPads (juce::Rectangle<int>);
+    void showPrepMenu();
     void drawOverview (juce::Graphics&, juce::Rectangle<int>);
     void drawJog (juce::Graphics&, juce::Rectangle<int>);
     Engine& engine;

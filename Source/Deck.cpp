@@ -217,6 +217,12 @@ void Deck::execute (const Command& c)
             if (hotHeld == c.i && hotHeldWasPaused) { isPlaying = false; setPos (hot[(size_t) c.i]); }
             if (hotHeld == c.i) hotHeld = -1;
             break;
+        case Cmd::hotSet:
+            if (c.i >= 0 && c.i < numHotCues) hot[(size_t) c.i] = c.d >= 0 ? juce::jlimit (0.0, (double) cur->numFrames - 1.0, c.d * sr) : -1.0;
+            break;
+        case Cmd::gridScale:
+            if (cur->bpm > 0 && ! cur->usesMap() && c.d > 0) { cur->bpm = juce::jlimit (40.0, 250.0, cur->bpm * c.d); gridCounter.fetch_add (1); }
+            break;
         case Cmd::hotDelete: hot[(size_t) juce::jlimit (0, numHotCues - 1, c.i)] = -1.0; break;
 
         case Cmd::loopIn:

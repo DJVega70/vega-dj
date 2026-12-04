@@ -67,7 +67,7 @@ public:
     void fileDragExit (const juce::StringArray&) override { dropRow = -1; sources.repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    enum class SourceType { all, history, suggested, header, playlist, newPlaylist, newCrate, folder, addFolder };
+    enum class SourceType { all, history, suggested, header, playlist, newPlaylist, newCrate, folder, addFolder, duplicates, missing, importRb };
     struct Source { SourceType type; int index; juce::String label; };
 
 private:

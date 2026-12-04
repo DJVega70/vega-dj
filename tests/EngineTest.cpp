@@ -6,6 +6,7 @@
 #include "../Source/Looper.h"
 #include "../Source/VstRack.h"
 #include "../Source/LinkSync.h"
+#include "../Source/Library.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -465,6 +466,74 @@ int main (int argc, char** argv)
             check (std::abs (d) < 0.05, "bars line up (" + juce::String (d, 3) + " beat)");
         }
         a.enable (false); b.enable (false);
+    }
+
+    std::cout << "rekordbox import" << std::endl;
+    {
+        // run against a scratch home folder so the real library isn't touched
+        auto home = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj_home");
+        home.deleteRecursively(); home.createDirectory();
+        const auto oldHome = juce::SystemStats::getEnvironmentVariable ("HOME", {});
+        setenv ("HOME", home.getFullPathName().toRawUTF8(), 1);
+        auto music = home.getChildFile ("Music/House");
+        music.createDirectory();
+        auto a = music.getChildFile ("Artist A - Deep One.wav"), b = music.getChildFile ("Live Band - Groove.wav");
+        file.copyFileTo (a);
+        juce::File (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj_drift.wav")).copyFileTo (b);
+        auto loc = [] (const juce::File& f) { return "file://localhost" + juce::URL::addEscapeChars (f.getFullPathName(), false).replace ("%2F", "/"); };
+        juce::String x;
+        x << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DJ_PLAYLISTS Version=\"1.0.0\"><PRODUCT Name=\"rekordbox\" Version=\"6.8.5\"/>"
+          << "<COLLECTION Entries=\"3\">"
+          << "<TRACK TrackID=\"11\" Name=\"Deep One\" Artist=\"Artist A\" TotalTime=\"60\" AverageBpm=\"124.00\" Tonality=\"8A\" Rating=\"204\" Colour=\"0xFF0000\" Location=\"" << loc (a) << "\">"
+          << "<TEMPO Inizio=\"0.854\" Bpm=\"124.00\" Metro=\"4/4\" Battito=\"2\"/>"
+          << "<POSITION_MARK Name=\"\" Type=\"0\" Start=\"8.1\" Num=\"0\"/><POSITION_MARK Name=\"\" Type=\"0\" Start=\"20.0\" Num=\"3\"/><POSITION_MARK Name=\"\" Type=\"0\" Start=\"30.5\" Num=\"-1\"/></TRACK>"
+          << "<TRACK TrackID=\"12\" Name=\"Groove\" Artist=\"Live Band\" TotalTime=\"90\" AverageBpm=\"120.00\" Tonality=\"F#m\" Location=\"" << loc (b) << "\">"
+          << "<TEMPO Inizio=\"0.41\" Bpm=\"115.00\" Metro=\"4/4\" Battito=\"1\"/><TEMPO Inizio=\"29.6274\" Bpm=\"120.00\" Metro=\"4/4\" Battito=\"1\"/><TEMPO Inizio=\"59.6274\" Bpm=\"125.00\" Metro=\"4/4\" Battito=\"1\"/></TRACK>"
+          << "<TRACK TrackID=\"13\" Name=\"Gone\" Artist=\"Nobody\" Location=\"file://localhost/nowhere/gone.mp3\"/>"
+          << "</COLLECTION><PLAYLISTS><NODE Type=\"0\" Name=\"ROOT\" Count=\"1\"><NODE Type=\"0\" Name=\"Gigs\" Count=\"1\">"
+          << "<NODE Name=\"Friday\" Type=\"1\" KeyType=\"0\" Entries=\"3\"><TRACK Key=\"12\"/><TRACK Key=\"11\"/><TRACK Key=\"13\"/></NODE></NODE></NODE></PLAYLISTS></DJ_PLAYLISTS>";
+        auto xf = home.getChildFile ("rekordbox.xml");
+        xf.replaceWithText (x);
+        {
+            Library lib;
+            const auto r = lib.importRekordbox (xf);
+            std::cout << "        " << r.tracks << " tracks, " << r.grids << " grids (" << r.fluid << " fluid), " << r.cues << " cues, "
+                      << r.playlists << " playlists, " << r.missing << " missing" << std::endl;
+            check (r.error.isEmpty() && r.tracks == 3 && r.missing == 1 && r.grids == 2 && r.fluid == 1 && r.cues == 3, "collection read");
+            check (lib.playlists.size() == 1 && lib.playlists[0].name == "Gigs / Friday" && lib.playlists[0].files.size() == 3
+                   && lib.playlists[0].files[0] == b, "playlist with folder path and order");
+            bool covered = false;
+            for (auto& fo : lib.folders) covered |= music == fo || music.isAChildOf (fo);
+            check (covered, "tracks are inside a music folder");
+            auto ta = analysis::decode (a, fm);
+            check (lib.applyCache (*ta), "imported analysis used instead of re-analysing");
+            check (std::abs (ta->bpm - 124.0) < 1e-6 && analysis::camelot (ta->key) == "8A", "BPM + key");
+            const double beat = 60.0 / 124.0;
+            check (std::abs (ta->firstBeat - (0.854 - beat + 4 * beat)) < 1e-6 || std::abs (ta->firstBeat - (0.854 - beat)) < 1e-6, "downbeat from Battito");
+            check (std::abs (ta->hotCues[0] - 8.1) < 1e-6 && std::abs (ta->hotCues[3] - 20.0) < 1e-6 && ta->memoryCues.size() == 1, "hot cues A + D, memory cue");
+            const auto info = lib.infoFor (a);
+            check (info.rating == 4 && info.colour > 0, "rating 4 stars + colour");
+            auto tb = analysis::decode (b, fm);
+            lib.applyCache (*tb);
+            check (tb->usesMap() && std::abs (tb->bpmAt (10.0) - 115.0) < 0.1 && std::abs (tb->bpmAt (45.0) - 120.0) < 0.1 && std::abs (tb->bpmAt (70.0) - 125.0) < 0.1,
+                   "variable-tempo grid becomes a fluid grid");
+            const double b30 = tb->beatAt (29.6274), b60 = tb->beatAt (59.6274);
+            check (std::abs (b30 - 56.0) < 0.01 && std::abs (b60 - 116.0) < 0.01, "bars stay in place across tempo changes (" + juce::String (b30, 2) + ", " + juce::String (b60, 2) + ")");
+            check (lib.missingFiles().size() == 1, "missing file listed");
+            // relocate: the missing file turns up somewhere else
+            auto moved = home.getChildFile ("Elsewhere");
+            moved.createDirectory();
+            file.copyFileTo (moved.getChildFile ("gone.mp3"));
+            check (lib.relocate (moved) == 1 && lib.playlists[0].files[2] == moved.getChildFile ("gone.mp3"), "relocate finds the moved file");
+            // duplicates
+            auto dup = music.getChildFile ("copy/Artist A - Deep One.wav");
+            dup.getParentDirectory().createDirectory();
+            a.copyFileTo (dup);
+            lib.tracks = { lib.infoFor (a), lib.infoFor (dup), lib.infoFor (b) };
+            const auto d = lib.findDuplicates();
+            check (d.size() == 1 && d[0].size() == 2, "duplicate finder");
+        }
+        setenv ("HOME", oldHome.toRawUTF8(), 1);
     }
 
     std::cout << "Phrases" << std::endl;

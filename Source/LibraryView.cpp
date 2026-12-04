@@ -234,6 +234,10 @@ void LibraryView::buildSources()
         sourceItems.push_back ({ SourceType::folder, i, same > 1 ? f.getFileName() + "  (" + f.getParentDirectory().getFileName() + ")" : f.getFileName() });
     }
     sourceItems.push_back ({ SourceType::addFolder, 0, "+ Add music folder" });
+    sourceItems.push_back ({ SourceType::header, 2, "TOOLS" });
+    sourceItems.push_back ({ SourceType::duplicates, 0, "Duplicates" });
+    sourceItems.push_back ({ SourceType::missing, 0, "Missing files" });
+    sourceItems.push_back ({ SourceType::importRb, 0, "+ Import rekordbox library" });
     if (current.type == SourceType::playlist && current.index >= (int) library.playlists.size()) current = { SourceType::all, 0, {} };
     if (current.type == SourceType::folder && current.index >= library.folders.size()) current = { SourceType::all, 0, {} };
     sources.updateContent();
@@ -243,7 +247,7 @@ void LibraryView::buildSources()
 void LibraryView::selectSource (Source s)
 {
     current = s;
-    table.getHeader().setColumnVisible (colMatch, s.type == SourceType::suggested);
+    table.getHeader().setColumnVisible (colMatch, s.type == SourceType::suggested || s.type == SourceType::duplicates || s.type == SourceType::missing);
     sources.repaint();
     rebuild();
     table.deselectAllRows();
@@ -288,6 +292,20 @@ void LibraryView::rebuild()
                 for (auto& f : library.playlists[(size_t) current.index].files)
                     if (auto t = infoFor (f); matches (t)) rows.push_back (t);
             break;
+        case SourceType::duplicates:
+        {
+            int g = 0;
+            for (auto& grp : library.findDuplicates())
+            {
+                ++g;
+                for (auto& t : grp) if (matches (t)) { rows.push_back (t); rowNote.push_back ("same track #" + juce::String (g) + "  -  " + t.file.getParentDirectory().getFileName()); }
+            }
+            break;
+        }
+        case SourceType::missing:
+            for (auto& t : library.missingFiles())
+                if (matches (t)) { rows.push_back (t); rowNote.push_back ("missing: " + t.file.getParentDirectory().getFullPathName()); }
+            break;
         case SourceType::folder:
         {
             const auto folder = current.index < library.folders.size() ? library.folders[current.index] : juce::File();
@@ -298,7 +316,7 @@ void LibraryView::rebuild()
             for (auto& t : library.tracks) if (matches (t)) rows.push_back (t);
             break;
     }
-    if (sortCol != 0 && current.type != SourceType::suggested)
+    if (sortCol != 0 && current.type != SourceType::suggested && current.type != SourceType::duplicates && current.type != SourceType::missing)
     {
         std::stable_sort (rows.begin(), rows.end(), [this] (const TrackInfo& a, const TrackInfo& b)
         {
@@ -475,10 +493,24 @@ void LibraryView::showTrackMenu (int row)
     for (int s = 0; s < 16; ++s) smp.addItem (100 + s, "Slot " + juce::String (s + 1));
     m.addSubMenu ("Load into sampler", smp);
     m.addItem (70, "Prepare stems");
-    m.addItem (50, "Show in folder");
+    if (current.type == SourceType::missing) m.addItem (80, "Find moved files in a folder...");
+    else m.addItem (50, "Show in folder");
     m.showMenuAsync ({}, [this, f, files] (int r)
     {
         if (r == 70) { if (onPrepareStems) onPrepareStems (files); return; }
+        if (r == 80)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Folder to search for the moved files", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc)
+            {
+                if (! fc.getResult().isDirectory()) return;
+                const int n = library.relocate (fc.getResult());
+                rebuild();
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Missing files",
+                    n > 0 ? juce::String (n) + " file(s) found and relinked (playlists, cues and grids kept)." : juce::String ("None of the missing files are in that folder."));
+            });
+            return;
+        }
         if (r >= 1 && r <= 4 && onLoad) onLoad (r - 1, f);
         else if (r >= 100 && r < 116) engine.loadSample (r - 100, f);
         else if (r == 50) f.revealToUser();
@@ -532,7 +564,7 @@ void LibraryView::paintSource (int row, juce::Graphics& g, int w, int h, bool)
             g.setColour (Theme::textFaint); g.setFont (Theme::ui (9.5f, true));
             g.drawText (s.label, 8, 0, w - 10, h, juce::Justification::bottomLeft);
             return;
-        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder:
+        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb:
             g.setColour (Theme::accent); g.setFont (Theme::ui (11.5f));
             g.drawText (s.label, 14, 0, w - 16, h, juce::Justification::centredLeft);
             return;
@@ -548,6 +580,8 @@ void LibraryView::paintSource (int row, juce::Graphics& g, int w, int h, bool)
             return;
         }
         case SourceType::folder:
+        case SourceType::duplicates:
+        case SourceType::missing:
             g.setColour (Theme::textDim); g.setFont (Theme::ui (12.0f, isCurrent));
             g.drawText (s.label, 18, 0, w - 20, h, juce::Justification::centredLeft, true);
             return;
@@ -588,6 +622,24 @@ void LibraryView::sourceClicked (int row, const juce::MouseEvent& e)
             }), true);
             return;
         }
+        case SourceType::importRb:
+            chooser = std::make_unique<juce::FileChooser> ("rekordbox collection (File > Export Collection in xml format)",
+                                                           juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.xml");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+            {
+                if (! fc.getResult().existsAsFile()) return;
+                const auto r = library.importRekordbox (fc.getResult());
+                if (r.error.isNotEmpty()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "rekordbox import", r.error); return; }
+                juce::String msg;
+                msg << r.tracks << " tracks:  " << r.grids << " beat grids (" << r.fluid << " variable tempo), " << r.cues << " cues\n"
+                    << r.playlists << " playlists imported";
+                if (r.missing > 0) msg << "\n" << r.missing << " files weren't found - see TOOLS > Missing files";
+                if (! r.addedFolders.isEmpty()) msg << "\n\nAdded music folders:\n";
+                for (auto& f : r.addedFolders) msg << f.getFullPathName() << "\n";
+                buildSources();
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "rekordbox import", msg);
+            });
+            return;
         case SourceType::addFolder:
             chooser = std::make_unique<juce::FileChooser> ("Add a music folder", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,

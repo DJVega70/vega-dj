@@ -1,4 +1,6 @@
+#include <set>
 #include "Library.h"
+#include "Theme.h"
 
 namespace
 {
@@ -560,4 +562,283 @@ juce::Image ArtworkCache::get (const juce::File& f, int size)
     order.push_back (key);
     while (order.size() > 1200) { cache.erase (order.front()); order.pop_front(); }
     return img;
+}
+
+// =====================================================================  rekordbox import
+namespace
+{
+    juce::File fileFromLocation (const juce::String& loc)
+    {
+        // file://localhost/C:/Music/a%20b.mp3  or  file://localhost/Users/me/Music/a.mp3
+        juce::String p = loc;
+        if (p.startsWithIgnoreCase ("file://localhost")) p = p.substring (16);
+        else if (p.startsWithIgnoreCase ("file://")) p = p.substring (7);
+        p = juce::URL::removeEscapeChars (p.replace ("+", "%2B"));
+       #if JUCE_WINDOWS
+        if (p.startsWith ("/") && p.length() > 2 && p[2] == ':') p = p.substring (1);
+        p = p.replaceCharacter ('/', '\\');
+       #endif
+        return juce::File::isAbsolutePath (p) ? juce::File (p) : juce::File();
+    }
+
+    int parseKey (juce::String k)
+    {
+        k = k.trim();
+        if (k.isEmpty()) return -1;
+        for (int i = 0; i < 24; ++i)
+            if (analysis::camelot (i).equalsIgnoreCase (k) || analysis::keyName (i).equalsIgnoreCase (k)) return i;
+        static const char* names[] { "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B" };
+        static const char* sharps[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const bool minor = k.endsWithIgnoreCase ("m") || k.endsWithIgnoreCase ("min");
+        const auto root = k.upToFirstOccurrenceOf ("m", false, true).trim();
+        for (int pc = 0; pc < 12; ++pc)
+            if (root.equalsIgnoreCase (names[pc]) || root.equalsIgnoreCase (sharps[pc])) return minor ? 12 + pc : pc;
+        return -1;
+    }
+
+    int nearestColour (juce::Colour c)
+    {
+        if (c.getAlpha() == 0 || (c.getRed() == 0 && c.getGreen() == 0 && c.getBlue() == 0)) return 0;
+        int best = 0; float bestD = 1.0e9f;
+        for (int i = 1; i <= 8; ++i)
+        {
+            const auto t = Theme::trackColour (i);
+            const float d = std::abs (t.getHue() - c.getHue());
+            const float dh = juce::jmin (d, 1.0f - d) * 4.0f + std::abs (t.getBrightness() - c.getBrightness());
+            if (dh < bestD) { bestD = dh; best = i; }
+        }
+        return best;
+    }
+}
+
+Library::ImportResult Library::importRekordbox (const juce::File& xmlFile)
+{
+    ImportResult res;
+    auto xml = juce::parseXML (xmlFile);
+    if (xml == nullptr || ! xml->hasTagName ("DJ_PLAYLISTS")) { res.error = "This isn't a rekordbox collection XML file."; return res; }
+    std::map<juce::String, juce::File> byId;
+    juce::Array<juce::File> newFiles;
+    if (auto* col = xml->getChildByName ("COLLECTION"))
+    {
+        for (auto* tr : col->getChildWithTagNameIterator ("TRACK"))
+        {
+            const auto f = fileFromLocation (tr->getStringAttribute ("Location"));
+            if (f == juce::File()) continue;
+            byId[tr->getStringAttribute ("TrackID")] = f;
+            ++res.tracks;
+            if (! f.existsAsFile()) { ++res.missing; continue; }
+            newFiles.add (f);
+
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            {
+                const juce::ScopedLock sl (cacheLock);
+                if (auto* old = cache->getProperty (keyFor (f)).getDynamicObject()) o = old;
+            }
+            o->setProperty ("size", f.getSize());
+            if (tr->getStringAttribute ("Name").isNotEmpty()) o->setProperty ("title", tr->getStringAttribute ("Name"));
+            o->setProperty ("artist", tr->getStringAttribute ("Artist"));
+            if (tr->getDoubleAttribute ("TotalTime") > 0) o->setProperty ("dur", tr->getDoubleAttribute ("TotalTime"));
+            const int key = parseKey (tr->getStringAttribute ("Tonality"));
+            if (key >= 0) o->setProperty ("key", key);
+            if (tr->hasAttribute ("Rating")) o->setProperty ("rating", juce::jlimit (0, 5, (int) std::lround (tr->getIntAttribute ("Rating") / 51.0)));
+            if (tr->hasAttribute ("Colour"))
+                o->setProperty ("colour", nearestColour (juce::Colour ((juce::uint32) (0xff000000u | (juce::uint32) tr->getStringAttribute ("Colour").getHexValue32()))));
+
+            // beat grid: one TEMPO = constant grid, several with different tempos = fluid grid
+            struct Seg { double at, bpm; int beat; };
+            std::vector<Seg> segs;
+            for (auto* t : tr->getChildWithTagNameIterator ("TEMPO"))
+                if (t->getDoubleAttribute ("Bpm") > 0) segs.push_back ({ t->getDoubleAttribute ("Inizio"), t->getDoubleAttribute ("Bpm"), juce::jlimit (1, 4, t->getIntAttribute ("Battito", 1)) });
+            std::sort (segs.begin(), segs.end(), [] (const Seg& a, const Seg& b) { return a.at < b.at; });
+            if (! segs.empty())
+            {
+                const double avg = tr->getDoubleAttribute ("AverageBpm") > 0 ? tr->getDoubleAttribute ("AverageBpm") : segs[0].bpm;
+                bool varies = false;
+                for (auto& sg : segs) varies |= std::abs (sg.bpm - segs[0].bpm) > 0.05;
+                const double beat0 = 60.0 / segs[0].bpm;
+                double first = segs[0].at - (segs[0].beat - 1) * beat0;
+                while (first < -1.0e-6) first += 4.0 * beat0;
+                o->setProperty ("bpm", varies ? std::round (avg * 100.0) / 100.0 : segs[0].bpm);
+                o->setProperty ("grid", varies ? segs[0].at : first);
+                if (varies)
+                {
+                    const double end = juce::jmax (segs.back().at + 1.0, tr->getDoubleAttribute ("TotalTime"));
+                    juce::String m;
+                    int n = 0;
+                    for (size_t k = 0; k < segs.size(); ++k)
+                    {
+                        const double until = k + 1 < segs.size() ? segs[k + 1].at : end;
+                        for (double t = segs[k].at; t < until - 1.0e-3; t += 60.0 / segs[k].bpm)
+                        {
+                            if (n++) m << ",";
+                            m << juce::String (t - segs[0].at, 4);
+                        }
+                    }
+                    o->setProperty ("map", m);
+                    o->setProperty ("fluid", true);
+                    o->setProperty ("shift", (5 - segs[0].beat) % 4);
+                    ++res.fluid;
+                }
+                else { o->removeProperty ("map"); o->setProperty ("fluid", false); o->setProperty ("shift", 0); }
+                ++res.grids;
+            }
+
+            // cues: Num 0-7 = hot cue A-H, -1 = memory cue
+            juce::Array<juce::var> hot, mem;
+            for (int i = 0; i < 16; ++i) hot.add (-1.0);
+            bool anyCue = false;
+            for (auto* pm : tr->getChildWithTagNameIterator ("POSITION_MARK"))
+            {
+                const double at = pm->getDoubleAttribute ("Start", -1.0);
+                if (at < 0) continue;
+                const int num = pm->getIntAttribute ("Num", -1);
+                if (num >= 0 && num < 16) hot.set (num, at); else mem.add (at);
+                anyCue = true; ++res.cues;
+            }
+            if (anyCue) { o->setProperty ("hot", hot); o->setProperty ("mem", mem); }
+            const juce::ScopedLock sl (cacheLock);
+            cache->setProperty (keyFor (f), juce::var (o.get()));
+        }
+    }
+
+    // playlists (folders flattened as "Folder / Playlist")
+    std::function<void (const juce::XmlElement&, const juce::String&)> walk = [&] (const juce::XmlElement& node, const juce::String& path)
+    {
+        for (auto* n : node.getChildWithTagNameIterator ("NODE"))
+        {
+            const auto name = n->getStringAttribute ("Name");
+            if (n->getIntAttribute ("Type") == 0) { walk (*n, name == "ROOT" ? path : (path.isEmpty() ? name : path + " / " + name)); continue; }
+            Playlist pl;
+            pl.name = path.isEmpty() ? name : path + " / " + name;
+            for (auto& existing : playlists) if (existing.name == pl.name) { pl.name << " (rekordbox)"; break; }
+            const bool byLocation = n->getIntAttribute ("KeyType") == 1;
+            for (auto* t : n->getChildWithTagNameIterator ("TRACK"))
+            {
+                const auto key = t->getStringAttribute ("Key");
+                juce::File f = byLocation ? fileFromLocation (key) : (byId.count (key) ? byId[key] : juce::File());
+                if (f != juce::File()) pl.files.push_back (f);
+            }
+            playlists.push_back (std::move (pl));
+            ++res.playlists;
+        }
+    };
+    if (auto* pls = xml->getChildByName ("PLAYLISTS")) walk (*pls, {});
+
+    // make sure the tracks show up in the collection: add the folders that hold them
+    juce::Array<juce::File> want;
+    for (auto& f : newFiles)
+    {
+        bool covered = false;
+        for (auto& d : folders) covered |= f.isAChildOf (d);
+        for (auto& d : want) covered |= f.isAChildOf (d);
+        if (covered) continue;
+        auto dir = f.getParentDirectory();
+        // prefer the parent of an album folder when it already holds other candidates
+        for (int i = want.size(); --i >= 0;)
+            if (want[i].getParentDirectory() == dir.getParentDirectory() && dir.getParentDirectory().getParentDirectory() != dir.getParentDirectory())
+            { dir = dir.getParentDirectory(); want.remove (i); }
+        for (int i = want.size(); --i >= 0;) if (want[i].isAChildOf (dir)) want.remove (i);
+        want.addIfNotAlreadyThere (dir);
+    }
+    for (auto& d : want) if (d.isDirectory() && ! folders.contains (d)) { folders.add (d); res.addedFolders.add (d); }
+    save();
+    rescan();
+    sendChangeMessage();
+    return res;
+}
+
+// =====================================================================  library tools
+std::vector<std::vector<TrackInfo>> Library::findDuplicates() const
+{
+    auto norm = [] (const juce::String& s)
+    {
+        juce::String o;
+        for (auto c : s.toLowerCase()) if (juce::CharacterFunctions::isLetterOrDigit (c)) o << c;
+        return o;
+    };
+    std::map<juce::String, std::vector<TrackInfo>> groups;
+    std::map<juce::String, juce::String> byFile;   // name+size -> group key
+    for (auto& t : tracks)
+    {
+        juce::String k = t.title.isNotEmpty() ? norm (t.artist) + "|" + norm (t.title) : juce::String();
+        const auto fk = t.file.getFileName().toLowerCase() + "|" + juce::String (t.file.getSize());
+        if (byFile.count (fk)) k = byFile[fk];
+        if (k.isEmpty() || k == "|") k = fk;
+        byFile[fk] = k;
+        groups[k].push_back (t);
+    }
+    std::vector<std::vector<TrackInfo>> out;
+    for (auto& [k, v] : groups) if (v.size() > 1) out.push_back (v);
+    return out;
+}
+
+std::vector<TrackInfo> Library::missingFiles() const
+{
+    std::set<juce::String> seen;
+    std::vector<TrackInfo> out;
+    auto add = [&] (const juce::String& path)
+    {
+        if (path.isEmpty() || seen.count (path)) return;
+        seen.insert (path);
+        const juce::File f (path);
+        if (f.existsAsFile()) return;
+        TrackInfo t;
+        t.file = f;
+        const juce::ScopedLock sl (cacheLock);
+        if (auto* o = cache->getProperty (keyFor (f)).getDynamicObject())
+        {
+            t.title = o->getProperty ("title").toString(); t.artist = o->getProperty ("artist").toString();
+            t.bpm = o->getProperty ("bpm"); t.key = o->getProperty ("key"); t.duration = o->getProperty ("dur");
+        }
+        if (t.title.isEmpty()) t.title = f.getFileNameWithoutExtension();
+        out.push_back (t);
+    };
+    for (auto& pl : playlists) for (auto& f : pl.files) add (f.getFullPathName());
+    {
+        juce::StringArray keys;
+        {
+            const juce::ScopedLock sl (cacheLock);
+            for (auto& p : cache->getProperties()) keys.add (p.name.toString());
+        }
+        for (auto& k : keys) add (k);
+    }
+    return out;
+}
+
+int Library::relocate (const juce::File& root)
+{
+    auto missing = missingFiles();
+    if (missing.empty() || ! root.isDirectory()) return 0;
+    std::multimap<juce::String, juce::File> byName;
+    for (const auto& e : juce::RangedDirectoryIterator (root, true, "*", juce::File::findFiles))
+        if (isAudioFile (e.getFile())) byName.insert ({ e.getFile().getFileName().toLowerCase(), e.getFile() });
+    int fixed = 0;
+    for (auto& m : missing)
+    {
+        juce::int64 wantSize = 0;
+        {
+            const juce::ScopedLock sl (cacheLock);
+            if (auto* o = cache->getProperty (keyFor (m.file)).getDynamicObject()) wantSize = (juce::int64) o->getProperty ("size");
+        }
+        juce::File found;
+        auto range = byName.equal_range (m.file.getFileName().toLowerCase());
+        for (auto it = range.first; it != range.second; ++it)
+            if (wantSize <= 0 || it->second.getSize() == wantSize) { found = it->second; break; }
+        if (found == juce::File()) continue;
+        {
+            const juce::ScopedLock sl (cacheLock);
+            auto v = cache->getProperty (keyFor (m.file));
+            if (! v.isVoid()) { cache->removeProperty (keyFor (m.file)); cache->setProperty (keyFor (found), v); }
+        }
+        for (auto& pl : playlists) for (auto& f : pl.files) if (f == m.file) f = found;
+        for (auto& h : history) if (h.file == m.file) h.file = found;
+        ++fixed;
+    }
+    bool covered = false;
+    for (auto& d : folders) covered |= root == d || root.isAChildOf (d);
+    if (fixed > 0 && ! covered) folders.add (root);
+    save();
+    rescan();
+    sendChangeMessage();
+    return fixed;
 }

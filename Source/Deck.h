@@ -44,7 +44,8 @@ public:
         searchHold,
         memoryStore, memoryDelete, memoryPrev, memoryNext,
         syncSnap, gridBpm, gridSlide, gridDownbeat, loopAdjust,
-        keyboardDown, keyboardUp
+        keyboardDown, keyboardUp,
+        hotSet, gridScale      // hotSet: i = pad, d = seconds (< 0 clears); gridScale: d = factor (x2, x0.5)
     };
     void post (Cmd c, int i = 0, double d = 0.0);
 

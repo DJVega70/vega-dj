@@ -64,6 +64,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - **LINK** (top bar): tempo and bar sync with Ableton Live, FL Studio, Traktor, rekordbox, phone apps and anything else with Link on the same network. The key shows how many apps are connected. By default your master deck leads the session while it plays; when nothing is playing, SYNC decks follow the session. Settings > ABLETON LINK can make the session always lead.
 - **VST FX** (top bar): two VST3 effect units. Pick a plug-in, put it on CH1-CH4 (after the fader) or on the master, switch it ON and press EDIT for its window. Plug-ins get the master tempo and beat, so synced delays stay in time. The first open scans the standard VST3 folder; "Add folder..." scans other places. The units and their settings come back next time.
 
+**rekordbox import and track prep**
+- **TOOLS > + Import rekordbox library**: in rekordbox choose File > Export Collection in xml format, then pick that file here. It brings in beat grids (including variable-tempo grids, which become fluid grids), hot cues A-H, memory cues, key, star rating, colour and every playlist (folders become "Folder / Playlist"). Imported tracks skip analysis.
+- **TOOLS > Duplicates** lists the same track found more than once; **TOOLS > Missing files** lists tracks your playlists use that have moved or been deleted. Right-click > "Find moved files in a folder..." relinks them, keeping cues and grids.
+- **Deck prep menu** (click the left part of a deck's title bar, or right-click it): auto hot cues on phrase starts, clear hot cues, halve / double BPM, BPM +/- 0.01, move the grid 10 ms, SET 1.1, fluid grid on / off.
+
 **Library**
 - Playlists and crates: drag tracks (several at once) onto them, or right-click > Add to playlist. Delete removes tracks from a playlist.
 - Album art (embedded in MP3 / FLAC, or cover.jpg / folder.jpg) in the browser and the deck headers.
