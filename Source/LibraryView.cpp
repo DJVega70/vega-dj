@@ -258,7 +258,11 @@ void LibraryView::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bo
     else if (row - 2 < library.folders.size())
     {
         g.setColour (Theme::textDim);
-        g.drawText (library.folders[row - 2].getFileName(), 22, 0, w - 24, h, juce::Justification::centredLeft);
+        const auto f = library.folders[row - 2];
+        int same = 0;
+        for (auto& o : library.folders) if (o.getFileName() == f.getFileName()) ++same;
+        const auto name = same > 1 ? f.getFileName() + "  (" + f.getParentDirectory().getFileName() + ")" : f.getFileName();
+        g.drawText (name, 22, 0, w - 24, h, juce::Justification::centredLeft);
     }
     else { g.setColour (Theme::accent); g.drawText ("+ Add music folder", 10, 0, w - 12, h, juce::Justification::centredLeft); }
 }

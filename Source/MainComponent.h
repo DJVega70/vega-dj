@@ -34,11 +34,12 @@ private:
     MixerView mixer { engine };
     LibraryView libraryView { library, engine };
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
-            libraryBig { "LIBRARY", Theme::accent };
+            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent };
     juce::ThreadPool pool { 2 };
     juce::VBlankAttachment vblank;
     int deckCount = 2;
-    bool bigLibrary = false;
+    bool bigLibrary = false, showMixer = false;
+    void layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int> right);
     juce::Rectangle<int> topBar;
     std::array<juce::uint32, 4> noticeUntil {};
 };

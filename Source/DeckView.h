@@ -50,6 +50,7 @@ public:
 private:
     void layoutPads (juce::Rectangle<int>);
     void drawOverview (juce::Graphics&, juce::Rectangle<int>);
+    void drawJog (juce::Graphics&, juce::Rectangle<int>);
     Engine& engine;
     Ddj1000& ctl;
     Deck& deck;
@@ -60,7 +61,7 @@ private:
     ui::Key play, cue, syncKey, keylockKey, quantKey, slipKey, vinylKey, loopIn, loopOut, loopHalf, loop4, loopDouble, loopExit, jumpBack, jumpFwd, rangeKey;
     ui::Fader tempoFader;
     juce::OwnedArray<ui::Key> pads, modeTabs;
-    juce::Rectangle<int> headerArea, overviewArea;
+    juce::Rectangle<int> headerArea, overviewArea, jogArea, infoArea, padLabelArea;
     juce::Image overviewImage;
     juce::uint32 overviewFor = 0;
     int overviewWidth = 0;

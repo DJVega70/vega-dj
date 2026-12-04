@@ -42,6 +42,8 @@ public:
     /** Analyse every track that has no BPM yet, in the background. */
     void analyseAll (juce::AudioFormatManager&);
     std::atomic<int> analysedCount { 0 }, analyseTotal { 0 };
+    std::atomic<bool> pauseAnalysis { false };   // set while decks are playing: analysis waits
+    juce::AudioFormatManager* analyseFormats = nullptr;   // set by the app: auto-analyse new tracks after each scan
 
     juce::File appDataDir() const;
 

@@ -56,16 +56,22 @@ void computeWaveform (Track& t)
         mi[c] = juce::jmax (mi[c], std::abs (l2b - l1b));
         hi[c] = juce::jmax (hi[c], std::abs (x - l2b));
     }
-    float peak = 1.0e-4f;
-    for (int c = 0; c < cols; ++c)
-        peak = juce::jmax (peak, lo[(size_t) c] + mi[(size_t) c] + hi[(size_t) c] * 0.7f);
-    auto q = [peak] (float v) { return (uint8_t) juce::jlimit (0, 255, (int) std::lround (255.0f * std::sqrt (juce::jlimit (0.0f, 1.0f, v / peak * 1.35f)))); };
+    // each band normalised to its own loud level (98th percentile), so lows / mids / highs all read on real music
+    auto level = [] (std::vector<float> v)
+    {
+        if (v.empty()) return 1.0e-4f;
+        const size_t k = (size_t) (v.size() * 0.98);
+        std::nth_element (v.begin(), v.begin() + (long) k, v.end());
+        return juce::jmax (1.0e-4f, v[k]);
+    };
+    const float pl = level (lo), pm = level (mi), ph = level (hi);
+    auto q = [] (float v, float ref) { return (uint8_t) juce::jlimit (0, 255, (int) std::lround (255.0f * juce::jlimit (0.0f, 1.0f, v / ref))); };
     t.wLow.resize ((size_t) cols); t.wMid.resize ((size_t) cols); t.wHigh.resize ((size_t) cols);
     for (size_t c = 0; c < (size_t) cols; ++c)
     {
-        t.wLow[c] = q (lo[c]);
-        t.wMid[c] = q (mi[c]);
-        t.wHigh[c] = q (hi[c] * 0.8f);
+        t.wLow[c] = q (lo[c], pl);
+        t.wMid[c] = q (mi[c], pm);
+        t.wHigh[c] = q (hi[c], ph);
     }
 }
 

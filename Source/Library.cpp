@@ -122,6 +122,7 @@ void Library::scanThreadBody()
         tracks = std::move (found);
         scanning.store (false);
         sendChangeMessage();
+        if (analyseFormats != nullptr) analyseAll (*analyseFormats);
     });
 }
 
@@ -265,6 +266,8 @@ void Library::analyseAll (juce::AudioFormatManager& fm)
         for (auto& f : todo)
         {
             if (stopFlag.load() || analyseThread->threadShouldExit()) return;
+            while (pauseAnalysis.load() && ! stopFlag.load() && ! analyseThread->threadShouldExit())
+                juce::Thread::sleep (250);
             if (auto t = analysis::decode (f, fm, &stopFlag))
             {
                 readTags (f, t->title, t->artist);

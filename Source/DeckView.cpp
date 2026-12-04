@@ -297,8 +297,6 @@ DeckView::DeckView (Engine& e, Ddj1000& c, int i)
 void DeckView::setCompact (bool c)
 {
     compact = c;
-    for (juce::Component* k : std::initializer_list<juce::Component*> { &quantKey, &slipKey, &vinylKey, &loopIn, &loopOut, &loopHalf, &loopDouble, &loopExit, &jumpBack, &jumpFwd })
-        k->setVisible (! c);
     resized();
 }
 
@@ -320,83 +318,129 @@ void DeckView::refresh()
 
 void DeckView::resized()
 {
-    auto r = getLocalBounds().reduced (8);
-    headerArea = r.removeFromTop (compact ? 34 : 44);
+    auto r = getLocalBounds().reduced (8, 6);
+    headerArea = r.removeFromTop (compact ? 30 : 40);
     r.removeFromTop (4);
-    overviewArea = r.removeFromTop (compact ? 26 : 38);
-    r.removeFromTop (6);
 
-    if (compact)
-    {
-        auto row = r.removeFromTop (juce::jmin (34, r.getHeight()));
-        cue.setBounds (row.removeFromLeft (56)); row.removeFromLeft (4);
-        play.setBounds (row.removeFromLeft (56)); row.removeFromLeft (4);
-        syncKey.setBounds (row.removeFromLeft (52)); row.removeFromLeft (4);
-        keylockKey.setBounds (row.removeFromLeft (64)); row.removeFromLeft (4);
-        loop4.setBounds (row.removeFromLeft (56)); row.removeFromLeft (4);
-        rangeKey.setBounds (row.removeFromRight (44)); row.removeFromRight (4);
-        tempoFader.vertical = false;
-        tempoFader.setBounds (row);
-        r.removeFromTop (6);
-        // one row of tabs + one row of 8 pads when there is room
-        const bool room = r.getHeight() >= 60;
-        for (auto* p : pads) p->setVisible (room);
-        for (auto* t : modeTabs) t->setVisible (room);
-        if (room)
-        {
-            auto tabs = r.removeFromTop (16);
-            const int tw = tabs.getWidth() / 8;
-            for (int i = 0; i < 8; ++i) modeTabs[i]->setBounds (tabs.removeFromLeft (i == 7 ? tabs.getWidth() : tw).reduced (1, 0));
-            r.removeFromTop (4);
-            auto padRow = r.withHeight (juce::jmin (r.getHeight(), 70));
-            const int pw = padRow.getWidth() / 8;
-            for (int p = 0; p < 8; ++p) pads[p]->setBounds (juce::Rectangle<int> (padRow.getX() + p * pw, padRow.getY(), pw, padRow.getHeight()).reduced (2));
-        }
-        return;
-    }
-    tempoFader.vertical = true;
-    for (auto* p : pads) p->setVisible (true);
-    for (auto* t : modeTabs) t->setVisible (true);
-    auto right = r.removeFromRight (58);
-    rangeKey.setBounds (right.removeFromBottom (24));
+    // tempo fader on the outside edge (right for every deck, like the hardware)
+    auto right = r.removeFromRight (compact ? 30 : 36);
+    rangeKey.setBounds (right.removeFromBottom (20));
     right.removeFromBottom (4);
+    tempoFader.vertical = true;
     tempoFader.setBounds (right);
     r.removeFromRight (8);
 
-    auto left = r.removeFromLeft (76);
-    const int bh = juce::jmin (40, (left.getHeight() - 16) / 4);
-    syncKey.setBounds (left.removeFromTop (bh).reduced (0, 1)); left.removeFromTop (4);
-    keylockKey.setBounds (left.removeFromTop (bh - 8).reduced (0, 1)); left.removeFromTop (4);
-    play.setBounds (left.removeFromBottom (bh + 10)); left.removeFromBottom (6);
-    cue.setBounds (left.removeFromBottom (bh + 10));
-    r.removeFromLeft (8);
+    // circular jog display
+    const int jogSize = juce::jmin (r.getHeight(), compact ? 120 : 210);
+    jogArea = r.removeFromLeft (jogSize).withSizeKeepingCentre (jogSize, jogSize);
+    r.removeFromLeft (10);
 
-    auto toggles = r.removeFromBottom (24);
-    const int tw = toggles.getWidth() / 5;
-    quantKey.setBounds (toggles.removeFromLeft (tw).reduced (2, 0));
-    slipKey.setBounds (toggles.removeFromLeft (tw).reduced (2, 0));
-    vinylKey.setBounds (toggles.removeFromLeft (tw).reduced (2, 0));
-    jumpBack.setBounds (toggles.removeFromLeft (tw).reduced (2, 0));
-    jumpFwd.setBounds (toggles.reduced (2, 0));
-    r.removeFromBottom (4);
-    auto loops = r.removeFromBottom (24);
-    const int lw = loops.getWidth() / 6;
-    for (auto* k : { &loopIn, &loopOut, &loopHalf, &loop4, &loopDouble })
-        k->setBounds (loops.removeFromLeft (lw).reduced (2, 0));
-    loopExit.setBounds (loops.reduced (2, 0));
-    r.removeFromBottom (6);
-    layoutPads (r);
+    overviewArea = r.removeFromTop (compact ? 24 : 34);
+    r.removeFromTop (4);
+    infoArea = compact ? juce::Rectangle<int>() : r.removeFromTop (16);
+    r.removeFromTop (compact ? 2 : 6);
+
+    // transport row
+    auto row = r.removeFromBottom (compact ? 26 : 30);
+    const int bw = row.getWidth() / (compact ? 5 : 8);
+    auto place = [&row, bw] (juce::Component& c) { c.setBounds (row.removeFromLeft (bw).reduced (2, 0)); };
+    place (cue); place (play); place (syncKey); place (keylockKey);
+    if (compact) { place (loop4); quantKey.setVisible (false); slipKey.setVisible (false); vinylKey.setVisible (false); }
+    else { place (quantKey); place (slipKey); place (vinylKey); place (loop4); quantKey.setVisible (true); slipKey.setVisible (true); vinylKey.setVisible (true); }
+    r.removeFromBottom (5);
+
+    const bool full = ! compact;
+    for (auto* k : { &loopIn, &loopOut, &loopHalf, &loopDouble, &loopExit, &jumpBack, &jumpFwd })
+        k->setVisible (full);
+    if (full)
+    {
+        auto loops = r.removeFromBottom (24);
+        const int lw = loops.getWidth() / 7;
+        for (auto* k : { &loopIn, &loopOut, &loopHalf, &loopDouble, &loopExit, &jumpBack })
+            k->setBounds (loops.removeFromLeft (lw).reduced (2, 0));
+        jumpFwd.setBounds (loops.reduced (2, 0));
+        r.removeFromBottom (5);
+    }
+
+    // pad strip (follows the DDJ-1000 pad mode): one row of 8
+    const bool padRoom = r.getHeight() >= (compact ? 22 : 30);
+    for (auto* t : modeTabs) t->setVisible (false);
+    for (auto* p : pads) p->setVisible (padRoom);
+    if (padRoom)
+    {
+        auto strip = r.removeFromTop (juce::jmin (r.getHeight(), compact ? 30 : 84));
+        padLabelArea = strip.removeFromLeft (compact ? 54 : 70);
+        const int pw = strip.getWidth() / 8;
+        for (int p = 0; p < 8; ++p)
+            pads[p]->setBounds (juce::Rectangle<int> (strip.getX() + p * pw, strip.getY(), pw, strip.getHeight()).reduced (2, 0));
+    }
 }
 
-void DeckView::layoutPads (juce::Rectangle<int> r)
+void DeckView::layoutPads (juce::Rectangle<int>) {}
+
+void DeckView::drawJog (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    auto tabs = r.removeFromTop (18);
-    const int tw = tabs.getWidth() / 8;
-    for (int i = 0; i < 8; ++i) modeTabs[i]->setBounds (tabs.removeFromLeft (i == 7 ? tabs.getWidth() : tw).reduced (1, 0));
-    r.removeFromTop (4);
-    const int pw = r.getWidth() / 4, ph = r.getHeight() / 2;
-    for (int p = 0; p < 8; ++p)
-        pads[p]->setBounds (juce::Rectangle<int> (r.getX() + (p % 4) * pw, r.getY() + (p / 4) * ph, pw, ph).reduced (3));
+    auto r = area.toFloat().reduced (2.0f);
+    const auto c = r.getCentre();
+    const float rad = r.getWidth() * 0.5f;
+    auto t = deck.track();
+
+    g.setColour (juce::Colour (0xff0f0f10));
+    g.fillEllipse (r);
+    g.setColour (Theme::line);
+    g.drawEllipse (r, 1.5f);
+    // outer progress ring (time played)
+    const float ringW = juce::jmax (4.0f, rad * 0.07f);
+    auto ringR = r.reduced (ringW);
+    juce::Path bgRing; bgRing.addCentredArc (c.x, c.y, ringR.getWidth() / 2, ringR.getHeight() / 2, 0, 0, juce::MathConstants<float>::twoPi, true);
+    g.setColour (juce::Colour (0xff262628));
+    g.strokePath (bgRing, juce::PathStrokeType (ringW));
+
+    if (t != nullptr)
+    {
+        const double pos = deck.posSec.load(), len = juce::jmax (0.001, t->lengthSeconds());
+        const float frac = (float) juce::jlimit (0.0, 1.0, pos / len);
+        const bool warn = len - pos < 30.0 && deck.playing.load();
+        juce::Path prog; prog.addCentredArc (c.x, c.y, ringR.getWidth() / 2, ringR.getHeight() / 2, 0, 0, frac * juce::MathConstants<float>::twoPi, true);
+        g.setColour (warn && (juce::Time::getMillisecondCounter() / 400) % 2 == 0 ? Theme::red : col);
+        g.strokePath (prog, juce::PathStrokeType (ringW));
+
+        // rotating platter marker, 33 1/3 rpm
+        const float ang = (float) std::fmod (pos * (100.0 / 3.0 / 60.0), 1.0) * juce::MathConstants<float>::twoPi;
+        const float r0 = rad * 0.62f, r1 = rad * 0.80f;
+        g.setColour (juce::Colours::white);
+        g.drawLine (c.x + r0 * std::sin (ang), c.y - r0 * std::cos (ang), c.x + r1 * std::sin (ang), c.y - r1 * std::cos (ang), juce::jmax (2.0f, rad * 0.035f));
+        // cue marker
+        const float ca = (float) std::fmod (deck.cueSec.load() * (100.0 / 3.0 / 60.0), 1.0) * juce::MathConstants<float>::twoPi;
+        const float cr = rad * 0.86f;
+        g.setColour (Theme::orange);
+        g.fillEllipse (c.x + cr * std::sin (ca) - 3.5f, c.y - cr * std::cos (ca) - 3.5f, 7.0f, 7.0f);
+
+        // centre readout
+        g.setColour (Theme::text);
+        g.setFont (Theme::mono (compact ? 12.0f : 17.0f, true));
+        const double remain = len - pos;
+        const int m = (int) remain / 60;
+        const double sec = remain - m * 60;
+        g.drawText ("-" + juce::String (m) + ":" + juce::String (sec, 1).paddedLeft ('0', 4), r.withSizeKeepingCentre (r.getWidth(), 20.0f).translated (0, compact ? -6.0f : -10.0f), juce::Justification::centred);
+        g.setFont (Theme::mono (compact ? 10.0f : 12.0f));
+        g.setColour (Theme::textDim);
+        const double pct = (deck.rate.load() - 1.0) * 100.0;
+        g.drawText ((pct >= 0 ? "+" : "") + juce::String (pct, 2) + "%", r.withSizeKeepingCentre (r.getWidth(), 16.0f).translated (0, compact ? 8.0f : 12.0f), juce::Justification::centred);
+        if (deck.loopAdjustMode.load() != 0)
+        {
+            g.setColour (Theme::green);
+            g.setFont (Theme::ui (9.0f, true));
+            g.drawText (deck.loopAdjustMode.load() == 1 ? "LOOP IN ADJ" : "LOOP OUT ADJ", r.withSizeKeepingCentre (r.getWidth(), 14.0f).translated (0, rad * 0.4f), juce::Justification::centred);
+        }
+    }
+    // deck number in the hub when empty
+    else
+    {
+        g.setColour (Theme::textFaint);
+        g.setFont (Theme::ui (compact ? 20.0f : 34.0f, true));
+        g.drawText (juce::String (index + 1), r, juce::Justification::centred);
+    }
 }
 
 void DeckView::drawOverview (juce::Graphics& g, juce::Rectangle<int> r)
@@ -457,98 +501,124 @@ void DeckView::drawOverview (juce::Graphics& g, juce::Rectangle<int> r)
 
 void DeckView::paint (juce::Graphics& g)
 {
-    paint::panelBox (g, getLocalBounds().toFloat().reduced (1.0f));
+    g.setColour (Theme::panel);
+    g.fillRect (getLocalBounds());
+    g.setColour (Theme::line);
+    g.drawRect (getLocalBounds());
+    g.setColour (col);
+    g.fillRect (getLocalBounds().removeFromTop (2));
     auto t = deck.track();
 
     auto h = headerArea;
-    // deck badge
-    auto badge = h.removeFromLeft (compact ? 30 : 38).toFloat();
+    // deck number
+    auto badge = h.removeFromLeft (compact ? 26 : 32).toFloat().reduced (0, compact ? 3.0f : 5.0f);
     g.setColour (col);
-    g.fillRoundedRectangle (badge.reduced (0, compact ? 2.0f : 4.0f), 5.0f);
+    g.fillRoundedRectangle (badge, 3.0f);
     g.setColour (juce::Colours::black);
-    g.setFont (Theme::ui (compact ? 16.0f : 20.0f, true));
+    g.setFont (Theme::ui (compact ? 14.0f : 18.0f, true));
     g.drawText (juce::String (index + 1), badge, juce::Justification::centred);
+    h.removeFromLeft (10);
+
+    // right: MASTER flag, key, BPM
+    auto bpmArea = h.removeFromRight (compact ? 74 : 96);
+    const double bpm = deck.effBpm.load();
+    g.setColour (Theme::text);
+    g.setFont (Theme::mono (compact ? 18.0f : 26.0f, true));
+    g.drawText (bpm > 0 ? juce::String (bpm, 1) : "---.-", bpmArea, juce::Justification::centredRight);
+
+    auto keyArea = h.removeFromRight (46).reduced (4, compact ? 4 : 8);
+    const int key = deck.effectiveKey();
+    if (key >= 0)
+    {
+        g.setColour (keyColour (key));
+        g.drawRoundedRectangle (keyArea.toFloat(), 3.0f, 1.2f);
+        g.setFont (Theme::ui (12.0f, true));
+        g.drawText (analysis::camelot (key) + (deck.keyShift.load() != 0 ? "*" : ""), keyArea, juce::Justification::centred);
+    }
     if (engine.syncMasterDeck.load() == index && t != nullptr)
     {
+        auto m = h.removeFromRight (58).reduced (4, compact ? 5 : 10);
         g.setColour (Theme::yellow);
-        g.setFont (Theme::ui (8.0f, true));
-        g.drawText ("MASTER", badge.withTrimmedTop (badge.getHeight() - 11), juce::Justification::centred);
-    }
-    h.removeFromLeft (8);
-
-    // right: BPM / key / time
-    auto info = h.removeFromRight (compact ? 210 : 250);
-    const double bpm = deck.effBpm.load();
-    auto bpmArea = info.removeFromRight (compact ? 70 : 84);
-    g.setColour (Theme::text);
-    g.setFont (Theme::mono (compact ? 18.0f : 24.0f, true));
-    g.drawText (bpm > 0 ? juce::String (bpm, 1) : "--.-", bpmArea.removeFromTop (bpmArea.getHeight() * 2 / 3), juce::Justification::centredRight);
-    const double pct = (deck.rate.load() - 1.0) * 100.0;
-    g.setFont (Theme::mono (10.0f));
-    g.setColour (std::abs (pct) < 0.05 ? Theme::textDim : col);
-    g.drawText ((pct >= 0 ? "+" : "") + juce::String (pct, 2) + "%", bpmArea, juce::Justification::centredRight);
-
-    auto keyArea = info.removeFromRight (48).reduced (4, compact ? 4 : 8);
-    const int key = deck.effectiveKey();
-    g.setColour (keyColour (key).withAlpha (0.2f));
-    g.fillRoundedRectangle (keyArea.toFloat(), 4.0f);
-    g.setColour (keyColour (key));
-    g.setFont (Theme::ui (13.0f, true));
-    g.drawText (analysis::camelot (key), keyArea, juce::Justification::centred);
-    if (deck.keyShift.load() != 0)
-    {
-        g.setFont (Theme::ui (8.0f, true));
-        g.drawText ((deck.keyShift.load() > 0 ? "+" : "") + juce::String (deck.keyShift.load()), keyArea.translated (0, keyArea.getHeight() / 2 + 6), juce::Justification::centredTop);
-    }
-
-    if (t != nullptr)
-    {
-        const double pos = deck.posSec.load();
-        g.setFont (Theme::mono (compact ? 12.0f : 14.0f, true));
-        g.setColour (Theme::text);
-        auto times = info.reduced (4, 0);
-        g.drawText ("-" + timeString (t->lengthSeconds() - pos), times.removeFromTop (times.getHeight() / 2), juce::Justification::centredRight);
-        g.setColour (Theme::textDim);
-        g.setFont (Theme::mono (11.0f));
-        g.drawText (timeString (pos), times, juce::Justification::centredRight);
+        g.drawRoundedRectangle (m.toFloat(), 3.0f, 1.0f);
+        g.setFont (Theme::ui (9.5f, true));
+        g.drawText ("MASTER", m, juce::Justification::centred);
     }
 
     // title / artist
-    g.setColour (Theme::text);
-    g.setFont (Theme::ui (compact ? 13.0f : 15.0f, true));
     if (loading.load())
+    {
+        g.setColour (Theme::accent);
+        g.setFont (Theme::ui (13.0f, true));
         g.drawText ("Loading + analysing...", h, juce::Justification::centredLeft);
+    }
     else if (t != nullptr)
     {
-        g.drawText (t->title, h.removeFromTop (h.getHeight() / 2 + 2), juce::Justification::bottomLeft);
+        g.setColour (Theme::text);
+        g.setFont (Theme::ui (compact ? 13.0f : 15.0f, true));
+        g.drawText (t->title, h.removeFromTop (h.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
         g.setColour (Theme::textDim);
-        g.setFont (Theme::ui (12.0f));
-        g.drawText (t->artist, h, juce::Justification::topLeft);
+        g.setFont (Theme::ui (compact ? 11.0f : 12.0f));
+        g.drawText (t->artist, h, juce::Justification::topLeft, true);
     }
     else
     {
         g.setColour (Theme::textFaint);
-        g.drawText ("No track", h, juce::Justification::centredLeft);
+        g.setFont (Theme::ui (13.0f));
+        g.drawText ("Load a track", h, juce::Justification::centredLeft);
     }
     if (notice.isNotEmpty())
     {
         g.setColour (Theme::red);
         g.setFont (Theme::ui (11.0f, true));
-        g.drawText (notice, headerArea.withTrimmedLeft (50), juce::Justification::bottomLeft);
+        g.drawText (notice, overviewArea.translated (0, overviewArea.getHeight() + 2).withHeight (14), juce::Justification::centredLeft);
     }
 
+    drawJog (g, jogArea);
     drawOverview (g, overviewArea);
 
-    if (! compact && deck.loopAdjustMode.load() != 0)
+    // info line under the overview: elapsed, tempo range, key lock / sync state
+    if (! compact && t != nullptr && infoArea.getHeight() >= 14)
     {
-        g.setColour (Theme::green);
-        g.setFont (Theme::ui (10.0f, true));
-        g.drawText (deck.loopAdjustMode.load() == 1 ? "JOG: LOOP IN ADJUST" : "JOG: LOOP OUT ADJUST", overviewArea, juce::Justification::centred);
+        auto line = infoArea;
+        const double pos = deck.posSec.load();
+        g.setFont (Theme::mono (11.0f));
+        g.setColour (Theme::textDim);
+        g.drawText (juce::String ((int) pos / 60) + ":" + juce::String (pos - ((int) pos / 60) * 60, 1).paddedLeft ('0', 4)
+                    + "   /   " + juce::String ((int) t->lengthSeconds() / 60) + ":" + juce::String ((int) t->lengthSeconds() % 60).paddedLeft ('0', 2),
+                    line, juce::Justification::centredLeft);
+        g.drawText (analysis::keyName (t->key) + "   " + juce::String (t->bpm, 2) + " BPM (orig)", line, juce::Justification::centredRight);
+    }
+
+    if (! padLabelArea.isEmpty() && pads[0]->isVisible())
+    {
+        static const char* modeNames[] { "HOT CUE", "PAD FX1", "BEAT JUMP", "SAMPLER", "KEYBOARD", "PAD FX2", "BEAT LOOP", "KEY SHIFT" };
+        const int mode = ctl.padMode[(size_t) index].load();
+        g.setColour (Theme::panel2);
+        g.fillRoundedRectangle (padLabelArea.toFloat().reduced (0, 1), 3.0f);
+        g.setColour (Theme::text);
+        g.setFont (Theme::ui (compact ? 8.5f : 9.5f, true));
+        g.drawFittedText (juce::String (modeNames[mode]) + "\n" + (ctl.padPage[(size_t) index].load() == 0 ? "PAGE 1" : "PAGE 2"),
+                          padLabelArea.reduced (2), juce::Justification::centred, 2);
     }
 }
 
 void DeckView::mouseDown (const juce::MouseEvent& e)
 {
+    if (padLabelArea.contains (e.getPosition()))
+    {
+        juce::PopupMenu m;
+        static const char* names[] { "HOT CUE", "PAD FX1", "BEAT JUMP", "SAMPLER", "KEYBOARD", "PAD FX2", "BEAT LOOP", "KEY SHIFT" };
+        for (int i = 0; i < 8; ++i) m.addItem (i + 1, names[i], true, ctl.padMode[(size_t) index].load() == i);
+        m.addSeparator();
+        m.addItem (20, "Page 1", true, ctl.padPage[(size_t) index].load() == 0);
+        m.addItem (21, "Page 2", true, ctl.padPage[(size_t) index].load() == 1);
+        m.showMenuAsync ({}, [this] (int r)
+        {
+            if (r >= 1 && r <= 8) { ctl.padMode[(size_t) index].store (r - 1); ctl.padPage[(size_t) index].store (0); }
+            if (r == 20 || r == 21) ctl.padPage[(size_t) index].store (r - 20);
+        });
+        return;
+    }
     if (overviewArea.contains (e.getPosition()))
         if (auto t = deck.track())
             deck.post (Deck::Cmd::seekSeconds, 0, (e.x - overviewArea.getX()) / (double) overviewArea.getWidth() * t->lengthSeconds());

@@ -11,11 +11,11 @@
 namespace Theme
 {
     // canvas
-    const juce::Colour bg        { 0xff0a0a0c };
-    const juce::Colour panel     { 0xff141418 };
-    const juce::Colour panel2    { 0xff1c1c21 };
-    const juce::Colour raised    { 0xff24242a };
-    const juce::Colour line      { 0xff2c2c33 };
+    const juce::Colour bg        { 0xff0b0b0c };
+    const juce::Colour panel     { 0xff161617 };
+    const juce::Colour panel2    { 0xff1e1e20 };
+    const juce::Colour raised    { 0xff28282b };
+    const juce::Colour line      { 0xff2e2e31 };
     const juce::Colour text      { 0xfff2f2f5 };
     const juce::Colour textDim   { 0xff8a8a94 };
     const juce::Colour textFaint { 0xff55555e };
@@ -28,8 +28,8 @@ namespace Theme
     const juce::Colour gold      { 0xffd9b45a };   // Vega Productions wordmark
 
     // waveform bands
-    const juce::Colour waveLow   { 0xff1f5cff };
-    const juce::Colour waveMid   { 0xffff8a1f };
+    const juce::Colour waveLow   { 0xff1b6cff };
+    const juce::Colour waveMid   { 0xffff9f1a };
     const juce::Colour waveHigh  { 0xfff4f4f8 };
 
     inline juce::Colour deck (int index)
