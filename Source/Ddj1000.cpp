@@ -117,6 +117,7 @@ void Ddj1000::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessa
     if (m.getRawDataSize() < 3) return;
     const int status = raw[0] & 0xF0, ch = raw[0] & 0x0F, d1 = raw[1], d2 = raw[2];
     lastMidi.store ((raw[0] << 16) | (d1 << 8) | d2);
+    if (learn != nullptr && learn->handle (deviceName, m)) return;
 
     if (status == 0x90 || status == 0x80)
     {

@@ -53,7 +53,9 @@ target_sources(VegaDJ PRIVATE
     Source/MixerView.cpp
     Source/LibraryView.cpp
     Source/MainComponent.cpp
-    Source/Stems.cpp)
+    Source/Stems.cpp
+    Source/Automix.cpp
+    Source/MidiLearn.cpp)
 
 target_compile_definitions(VegaDJ PRIVATE
     JUCE_USE_CURL=0

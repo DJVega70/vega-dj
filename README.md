@@ -62,6 +62,10 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Analyse all, ID3 tags, drag and drop onto decks and sampler slots.
 - DETACH pops the browser out into its own window, for a second monitor; close that window to dock it back. Browse with the rotary selector and press LOAD. The software refuses to load onto a playing deck from the controller, for gig safety.
 
+**Automix and MIDI Learn**
+- **AUTOMIX** (top bar) plays the browser list from the selected track on decks 1 and 2. Each mix starts at the outro (or 16 bars before the end) and runs over the next track's intro, 8-32 bars long, with a fader crossover and a bass swap halfway. The top bar shows what's next and when.
+- **MIDI LEARN** (in Settings) maps any other MIDI controller, or reassigns DDJ-1000 controls: click an action, move a control. Right-click clears a mapping.
+
 **Recording**
 - The master output is recorded to a 24-bit WAV in `Documents\Vega Productions DJ Recordings`.
 
@@ -96,11 +100,6 @@ Add `-DJUCE_DIR=C:/path/to/JUCE` to use your own JUCE 8 checkout. For ASIO, add 
 
 ## Not in this stage (planned)
 
-- **Neural Mix stems.** A Demucs-style separator exists in VEGA FL49 and can be brought over.
-- **Phrase detection, Phrase Sync and Pre-Trigger.**
-- **Automix.**
-- **Playlists and crates.**
-- **MIDI Learn.**
 - **Streaming services:** Apple Music and Spotify license their catalogues only to partner DJ apps. TIDAL, SoundCloud and Beatport need partner API keys.
 
 ## Notes

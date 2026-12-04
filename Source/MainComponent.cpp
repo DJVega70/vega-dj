@@ -39,6 +39,9 @@ namespace
             autoStemsToggle.setButtonText ("Prepare stems automatically when a track is loaded");
             autoStemsToggle.setToggleState (autoStems, juce::dontSendNotification);
             autoStemsToggle.onClick = [this] { autoStems = autoStemsToggle.getToggleState(); props.setValue ("autoStems", autoStems); };
+            midiLearnButton.setButtonText ("MIDI LEARN...");
+            midiLearnButton.onClick = [this] { if (openLearn) openLearn(); };
+            addAndMakeVisible (midiLearnButton);
             clearStems.setButtonText ("Clear stem cache");
             clearStems.onClick = [this] { stems.clearCache(); cacheText = "Stem cache cleared"; repaint(); };
             cacheText = "Stem cache: " + juce::String (stems.cacheBytes() / (1024 * 1024)) + " MB   (" + stems.cacheRoot().getFullPathName() + ")";
@@ -80,6 +83,7 @@ namespace
             keysCard = { pad, y, w - 2 * pad, titleH + 132 };
             y = keysCard.getBottom() + cardGap;
             done.setBounds (w - pad - 96, y + 4, 96, 32);
+            midiLearnButton.setBounds (pad, y + 4, 140, 32);
             const int h = y + 48;
             if (getWidth() != w || getHeight() != h) setSize (w, h);
             repaint();
@@ -164,6 +168,8 @@ namespace
         StemManager& stems;
         bool& autoStems;
         juce::ToggleButton autoStemsToggle;
+        juce::TextButton midiLearnButton;
+        std::function<void()> openLearn;
         juce::TextButton clearStems;
         juce::String cacheText;
         bool inLayout = false;
@@ -249,6 +255,13 @@ MainComponent::MainComponent()
     rec.isOn = [this] { return engine.isRecording(); };
     rec.onDown = [this] { toggleRecording(); };
     settings.onDown = [this] { openSettings(); };
+    ctl.learn = &midiLearn;
+    midiLearn.onAppAction = [this] (const juce::String& a, float v) { appAction (a, v); };
+    automix.loadTrack = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
+    automix.getList = [this] { return libraryView.currentFiles(); };
+    automix.getStart = [this] { return libraryView.selectedFile(); };
+    automixKey.isOn = [this] { return automix.isEnabled(); };
+    automixKey.onDown = [this] { automix.setEnabled (! automix.isEnabled()); };
     phraseKey.isOn = [this] { return engine.phraseSync.load(); };
     phraseKey.onDown = [this] { engine.phraseSync.store (! engine.phraseSync.load()); props.getUserSettings()->setValue ("phraseSync", engine.phraseSync.load()); };
     detachKey.isOn = [this] { return detached; };
@@ -257,7 +270,7 @@ MainComponent::MainComponent()
     mixerKey.onDown = [this] { showMixer = ! showMixer; props.getUserSettings()->setValue ("showMixer2", showMixer); resized(); };
     libraryBig.isOn = [this] { return bigLibrary && ! detached; };
     libraryBig.onDown = [this] { bigLibrary = ! bigLibrary; resized(); };
-    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
+    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
     engine.phraseSync.store (p->getBoolValue ("phraseSync", false));
@@ -403,6 +416,95 @@ void MainComponent::ensureStemModel (std::function<void()> then)
     });
 }
 
+void MainComponent::appAction (const juce::String& a, float v)
+{
+    if (a.startsWith ("deck") && a.endsWith (".load"))
+    {
+        const int d = juce::jlimit (0, 3, a.upToFirstOccurrenceOf (".", false, false).getTrailingIntValue() - 1);
+        auto f = libraryView.selectedFile();
+        if (f.existsAsFile()) loadToDeck (d, f, true);
+    }
+    else if (a == "app.browseUp") libraryView.browse (-1);
+    else if (a == "app.browseDown") libraryView.browse (1);
+    else if (a == "app.browse") libraryView.browse ((int) v);
+    else if (a == "app.automix") automix.setEnabled (! automix.isEnabled());
+    else if (a == "app.phraseSync") engine.phraseSync.store (! engine.phraseSync.load());
+    else if (a == "app.record") toggleRecording();
+}
+
+void MainComponent::openMidiLearn()
+{
+    struct LearnView : juce::Component, private juce::ListBoxModel, private juce::Timer
+    {
+        explicit LearnView (MidiLearn& m) : learn (m)
+        {
+            list.setRowHeight (24);
+            list.setColour (juce::ListBox::backgroundColourId, Theme::panel);
+            addAndMakeVisible (list);
+            clearAll.setButtonText ("Clear all");
+            clearAll.onClick = [this] { learn.clearAll(); list.repaint(); };
+            addAndMakeVisible (clearAll);
+            learn.onLearned = [this] { list.repaint(); };
+            setSize (620, 640);
+            startTimerHz (4);
+        }
+        ~LearnView() override { learn.onLearned = nullptr; learn.learn ({}); }
+        int getNumRows() override { return (int) MidiLearn::actions().size(); }
+        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+        {
+            const auto& a = MidiLearn::actions()[(size_t) row];
+            const bool learning = learn.learningAction() == a.id;
+            g.fillAll (learning ? Theme::yellow.withAlpha (0.25f) : (selected ? juce::Colour (0xff1c4f9c) : (row % 2 ? Theme::panel : Theme::bg)));
+            g.setColour (Theme::text);
+            g.setFont (Theme::ui (12.0f));
+            g.drawText (a.name, 10, 0, w / 2 - 10, h, juce::Justification::centredLeft, true);
+            const auto d = learning ? juce::String ("Press or move a control...") : learn.describe (a.id);
+            g.setColour (learning ? Theme::yellow : (d.isEmpty() ? Theme::textFaint : Theme::green));
+            g.drawText (d.isEmpty() ? juce::String ("default") : d, w / 2, 0, w / 2 - 10, h, juce::Justification::centredLeft, true);
+        }
+        void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+        {
+            const auto& a = MidiLearn::actions()[(size_t) row];
+            if (e.mods.isPopupMenu()) learn.clear (a.id);
+            else learn.learn (learn.learningAction() == a.id ? juce::String() : a.id);
+            list.repaint();
+        }
+        void timerCallback() override { repaint (0, 0, getWidth(), 40); }
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (Theme::panel);
+            g.setColour (Theme::gold);
+            g.setFont (Theme::ui (15.0f, true));
+            g.drawText ("MIDI LEARN", 14, 6, 200, 20, juce::Justification::centredLeft);
+            g.setColour (Theme::textDim);
+            g.setFont (Theme::ui (11.0f));
+            auto devs = learn.openDevices();
+            devs.insert (0, "DDJ-1000");
+            g.drawText ("Click an action, then press / move a control. Right-click clears it.   Listening on: " + devs.joinIntoString (", "),
+                        14, 26, getWidth() - 28, 16, juce::Justification::centredLeft, true);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (10);
+            r.removeFromTop (38);
+            clearAll.setBounds (r.removeFromBottom (28).removeFromRight (110));
+            r.removeFromBottom (6);
+            list.setBounds (r);
+        }
+        MidiLearn& learn;
+        juce::ListBox list { "actions", this };
+        juce::TextButton clearAll;
+    };
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new LearnView (midiLearn));
+    o.dialogTitle = "Vega Productions DJ - MIDI Learn";
+    o.dialogBackgroundColour = Theme::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.launchAsync();
+}
+
 void MainComponent::setDetached (bool d)
 {
     if (d == detached) return;
@@ -528,7 +630,9 @@ void MainComponent::toggleRecording()
 void MainComponent::openSettings()
 {
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (new SettingsComponent (engine, *props.getUserSettings(), ctl, stems, autoStems));
+    auto* sc = new SettingsComponent (engine, *props.getUserSettings(), ctl, stems, autoStems);
+    sc->openLearn = [this] { openMidiLearn(); };
+    o.content.setOwned (sc);
     o.dialogTitle = "Vega Productions DJ - Settings";
     o.dialogBackgroundColour = Theme::panel;
     o.escapeKeyTriggersCloseButton = true;
@@ -591,7 +695,8 @@ void MainComponent::resized()
         mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (12);
         fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
         twoDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (12);
-        phraseKey.setBounds (t.removeFromRight (90));
+        phraseKey.setBounds (t.removeFromRight (90)); t.removeFromRight (4);
+        automixKey.setBounds (t.removeFromRight (70));
     }
     const bool libHere = ! detached;
     const bool big = bigLibrary && libHere;
@@ -657,7 +762,7 @@ void MainComponent::layoutDecks (juce::Rectangle<int> left, juce::Rectangle<int>
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::bg);
-    auto t = topBar.reduced (12, 0).withRight (phraseKey.getX() - 12);
+    auto t = topBar.reduced (12, 0).withRight (automixKey.getX() - 12);
     g.setColour (Theme::panel);
     g.fillRect (topBar);
     g.setColour (Theme::line);
@@ -698,7 +803,16 @@ void MainComponent::paint (juce::Graphics& g)
               + juce::String (dev->getCurrentBufferSizeSamples()) + " smp  " + juce::String (engine.numOutputs.load()) + " out  CPU "
               + juce::String ((int) (engine.cpu.load() * 100)) + "%";
     g.drawText (audio, t.removeFromLeft (juce::jmin (360, juce::jmax (0, t.getWidth() - 390))), juce::Justification::centredLeft);
-    if (! showMixer)
+    if (automix.isEnabled())
+    {
+        auto am = t.removeFromRight (juce::jmin (420, t.getWidth())).reduced (0, 7);
+        g.setColour (Theme::green.withAlpha (0.15f));
+        g.fillRoundedRectangle (am.toFloat(), 3.0f);
+        g.setColour (Theme::green);
+        g.setFont (Theme::ui (11.0f, true));
+        g.drawText (automix.statusText(), am.reduced (8, 0), juce::Justification::centredLeft, true);
+    }
+    else if (! showMixer)
     {
         static const char* chNames[] { "CH1", "CH2", "CH3", "CH4", "MASTER", "MIC", "SAMPLER" };
         static const char* colorNames[] { "FILTER", "D-ECHO", "PITCH", "NOISE" };

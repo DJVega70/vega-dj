@@ -40,6 +40,7 @@ public:
     void back();
     void focusSearch() { search.grabKeyboardFocus(); }
     juce::File selectedFile() const;
+    juce::Array<juce::File> currentFiles() const { juce::Array<juce::File> a; for (auto& r : rows) a.add (r.file); return a; }
     juce::File fileAfter (const juce::File&) const;
     std::function<void (int deck, const juce::File&)> onLoad;
     std::function<int()> pickDeck;           // first free deck for double-click

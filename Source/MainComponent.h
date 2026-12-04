@@ -4,6 +4,8 @@
 #include "LibraryView.h"
 #include "Ddj1000.h"
 #include "Stems.h"
+#include "Automix.h"
+#include "MidiLearn.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
@@ -23,6 +25,8 @@ private:
     int pickFreeDeck() const;
     void setDeckCount (int);
     void openSettings();
+    void openMidiLearn();
+    void appAction (const juce::String&, float);
     void toggleRecording();
     void saveCues (int deck);
 
@@ -38,7 +42,9 @@ private:
     void prepareStems (const juce::File&, bool urgent);
     void loadStemsFor (int deck);
     juce::String stemText (int deck) const;
+    MidiLearn midiLearn { engine };
     Ddj1000 ctl { engine };
+    AutoMixer automix { engine };
     WaveformStack waves { engine };
     std::array<std::unique_ptr<DeckView>, 4> deckViews;
     MixerView mixer { engine };
@@ -46,7 +52,7 @@ private:
     LibraryView libraryView { library, engine };
     SamplerView samplerView { engine };
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
-            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green };
+            libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green };
     juce::ThreadPool pool { 2 };
     juce::VBlankAttachment vblank;
     int deckCount = 2;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine.h"
+#include "MidiLearn.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <map>
 
@@ -18,6 +19,7 @@ public:
     std::array<std::atomic<int>, 4> padMode, padPage;
     std::array<std::atomic<int>, 2> activeDeck;      // left side: 0 or 2, right side: 1 or 3
     std::atomic<int> lastMidi { 0 };                 // last raw message, for the status bar
+    MidiLearn* learn = nullptr;                      // learned mappings override the defaults
 
     // UI hooks (called on the message thread)
     std::function<void (int delta)> onBrowse;
