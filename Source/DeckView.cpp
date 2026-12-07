@@ -479,6 +479,12 @@ void DeckView::drawJog (juce::Graphics& g, juce::Rectangle<int> area)
         g.fillEllipse (c.x + cr * std::sin (ca) - 3.0f, c.y - cr * std::cos (ca) - 3.0f, 6.0f, 6.0f);
     }
 
+    if (t == nullptr)   // empty deck: the logo on the platter
+    {
+        paint::vegaLogo (g, ringR.reduced (ringW + rad * 0.12f), 0.9f);
+        return;
+    }
+
     // centre: BPM + tempo
     const double bpm = deck.effBpm.load();
     g.setColour (Theme::text);
@@ -590,7 +596,7 @@ void DeckView::paint (juce::Graphics& g)
         auto artBox = h.removeFromLeft (h.getHeight()).reduced (1).toFloat();
         auto img = artFor (t->file, 96);
         if (img.isValid()) g.drawImage (img, artBox);
-        else { g.setColour (juce::Colour (0xff1d1d21)); g.fillRect (artBox); g.setColour (Theme::textFaint); g.drawEllipse (artBox.reduced (artBox.getWidth() * 0.25f), 1.2f); }
+        else paint::vegaLogo (g, artBox);
         h.removeFromLeft (8);
     }
 

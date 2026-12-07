@@ -363,6 +363,33 @@ namespace paint
         }
     }
 
+    /** The VEGA DJ logo (white silhouette, vector), shown wherever a track has no artwork or a deck is empty. */
+    inline juce::Drawable* logoDrawable()
+    {
+        static std::unique_ptr<juce::Drawable> d = []
+        {
+            auto xml = juce::parseXML (juce::String::fromUTF8 (BinaryData::vega_logo_svg, BinaryData::vega_logo_svgSize));
+            return xml != nullptr ? juce::Drawable::createFromSVG (*xml) : std::unique_ptr<juce::Drawable>();
+        }();
+        return d.get();
+    }
+    /** Logo in a black circle (round = true, like the original badge) or just the silhouette inside box. */
+    inline void vegaLogo (juce::Graphics& g, juce::Rectangle<float> box, float opacity = 1.0f, bool round = true)
+    {
+        auto sq = box.withSizeKeepingCentre (juce::jmin (box.getWidth(), box.getHeight()), juce::jmin (box.getWidth(), box.getHeight()));
+        g.saveState();
+        if (round)
+        {
+            g.setColour (juce::Colours::black);
+            g.fillEllipse (sq);
+            juce::Path clip; clip.addEllipse (sq);
+            g.reduceClipRegion (clip);
+        }
+        if (auto* d = logoDrawable())
+            d->drawWithin (g, sq.reduced (sq.getWidth() * 0.04f).translated (0, sq.getHeight() * 0.10f), juce::RectanglePlacement::centred, opacity);
+        g.restoreState();
+    }
+
     inline void panelBox (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c = Theme::panel)
     {
         g.setColour (c);

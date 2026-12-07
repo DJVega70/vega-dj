@@ -112,7 +112,7 @@ if (VEGA_ASIO AND WIN32)
 endif()
 
 # Inter (SIL Open Font License, see Resources/Fonts/LICENSE-Inter.txt) is embedded as the UI font
-juce_add_binary_data(VegaFonts SOURCES Resources/Fonts/Inter-Regular.otf Resources/Fonts/Inter-SemiBold.otf)
+juce_add_binary_data(VegaFonts SOURCES Resources/Fonts/Inter-Regular.otf Resources/Fonts/Inter-SemiBold.otf Resources/Logo/vega_logo.svg)
 
 target_link_libraries(VegaDJ PRIVATE
     VegaFonts

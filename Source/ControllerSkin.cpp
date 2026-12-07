@@ -1349,9 +1349,9 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
     }
     if (t == nullptr)
     {
-        txtC (g, ctr.x, ctr.y - 14, "DECK " + juce::String (di + 1), 11, col);
-        txtC (g, ctr.x, ctr.y + 6, "drop a track here", 8, cPrintDim, false);
-        txtC (g, ctr.x, ctr.y + 18, "or push BROWSE", 8, cPrintDim, false);
+        paint::vegaLogo (g, circ (ctr.x, ctr.y - 4, R - 22), 0.95f);
+        txtC (g, ctr.x, ctr.y - R + 12, "DECK " + juce::String (di + 1), 8, col);
+        txtC (g, ctr.x, ctr.y + R - 12, "drop a track or push BROWSE", 6.5f, cPrintDim, false);
         return;
     }
 
@@ -1371,7 +1371,7 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
         auto art = artFor (t->file, 64);
         const juce::Rectangle<float> ar (ctr.x - 15, ctr.y - R + 8, 30, 30);
         if (art.isValid()) g.drawImage (art, ar, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
-        else { g.setColour (col.withAlpha (0.25f)); g.fillRoundedRectangle (ar, 3); }
+        else paint::vegaLogo (g, ar.expanded (3));
     }
 
     // key (left), BPM (centre), tempo + range (right)

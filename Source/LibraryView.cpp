@@ -421,7 +421,7 @@ void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, 
             auto img = library.artwork.get (t.file, 40);
             auto box = juce::Rectangle<int> (4, 1, h - 2, h - 2).toFloat();
             if (img.isValid()) g.drawImage (img, box);
-            else { g.setColour (juce::Colour (0xff1d1d21)); g.fillRect (box); g.setColour (Theme::textFaint); g.drawEllipse (box.reduced (5), 1.0f); }
+            else paint::vegaLogo (g, box, 0.85f);
             return;
         }
         case colRating:
