@@ -122,7 +122,9 @@ jobs:
         run: |
           EXTRA=""
           if [ -n "$ASIO_DIR" ]; then EXTRA="-DVEGA_ASIO=ON -DASIO_SDK_DIR=$ASIO_DIR"; fi
-          cmake -B build -G "Visual Studio 17 2022" -A ARM64 -DVEGA_CARGO_TARGET=aarch64-pc-windows-msvc -DVEGA_TEST_PLUGIN=ON $EXTRA
+          cmake --version; cmake --help | grep -i "visual studio" || true
+          # newest installed Visual Studio (the ARM runner image doesn't always carry VS 2022)
+          cmake -B build -A ARM64 -DVEGA_CARGO_TARGET=aarch64-pc-windows-msvc -DVEGA_TEST_PLUGIN=ON $EXTRA
       - name: Build
         run: cmake --build build --config Release --target VegaDJ --parallel
       - name: Check it starts its helpers (VST3 scan, USB export)
