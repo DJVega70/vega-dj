@@ -141,16 +141,130 @@ void Library::scanThreadBody()
 
 juce::String Library::keyFor (const juce::File& f) const { return f.getFullPathName(); }
 
+juce::String TrackInfo::format() const
+{
+    auto ext = file.getFileExtension().trimCharactersAtStart (".").toUpperCase();
+    if (ext == "AIF") ext = "AIFF";
+    if (lossless() || kbps <= 0) return ext;
+    return ext + " " + (vbr ? "~" : "") + juce::String (kbps);
+}
+
+bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr)
+{
+    kbps = 0; vbr = false;
+    juce::FileInputStream in (f);
+    if (! in.openedOk()) return false;
+    juce::MemoryBlock head;
+    const auto fileSize = f.getSize();
+    juce::int64 start = 0;
+    uint8_t id3[10];
+    if (in.read (id3, 10) == 10 && id3[0] == 'I' && id3[1] == 'D' && id3[2] == '3')
+    {
+        start = 10 + (((juce::int64) (id3[6] & 0x7f) << 21) | ((id3[7] & 0x7f) << 14) | ((id3[8] & 0x7f) << 7) | (id3[9] & 0x7f));
+        if (id3[5] & 0x10) start += 10;   // footer
+    }
+    in.setPosition (start);
+    in.readIntoMemoryBlock (head, 8 * 1024);
+    const auto* b = static_cast<const uint8_t*> (head.getData());
+    const int n = (int) head.getSize();
+    static const int brV1[16] { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };
+    static const int brV2[16] { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0 };
+    static const int srV1[3] { 44100, 48000, 32000 };
+    auto parse = [&] (int p, int& br, int& sr, int& len, bool& v1, bool& mono)
+    {
+        if (p + 4 > n || b[p] != 0xFF || (b[p + 1] & 0xE0) != 0xE0) return false;
+        const int ver = (b[p + 1] >> 3) & 3, layer = (b[p + 1] >> 1) & 3, bri = b[p + 2] >> 4, sri = (b[p + 2] >> 2) & 3;
+        if (ver == 1 || layer != 1 || bri == 0 || bri == 15 || sri == 3) return false;   // Layer III only
+        v1 = ver == 3;
+        br = (v1 ? brV1 : brV2)[bri];
+        sr = srV1[sri] / (v1 ? 1 : (ver == 2 ? 2 : 4));
+        len = (v1 ? 144 : 72) * br * 1000 / sr + ((b[p + 2] >> 1) & 1);
+        mono = ((b[p + 3] >> 6) & 3) == 3;
+        return len > 20;
+    };
+    for (int p = 0; p + 4 < n; ++p)
+    {
+        int br, sr, len; bool v1, mono;
+        if (! parse (p, br, sr, len, v1, mono)) continue;
+        int br2, sr2, len2; bool v12, mono2;
+        if (p + len + 4 <= n && ! parse (p + len, br2, sr2, len2, v12, mono2)) continue;   // two frames in a row, or it isn't a header
+        const int side = v1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+        const int x = p + 4 + side;
+        const int spf = v1 ? 1152 : 576;
+        auto u32 = [&] (int q) { return q + 4 <= n ? ((juce::uint32) b[q] << 24) | ((juce::uint32) b[q + 1] << 16) | ((juce::uint32) b[q + 2] << 8) | b[q + 3] : 0u; };
+        if (x + 16 <= n && (std::memcmp (b + x, "Xing", 4) == 0 || std::memcmp (b + x, "Info", 4) == 0))
+        {
+            const bool isInfo = std::memcmp (b + x, "Info", 4) == 0;   // LAME writes "Info" for CBR files
+            const auto flags = u32 (x + 4);
+            int q = x + 8;
+            juce::uint32 frames = 0, bytes = 0;
+            if (flags & 1) { frames = u32 (q); q += 4; }
+            if (flags & 2) { bytes = u32 (q); q += 4; }
+            if (! isInfo && frames > 0)
+            {
+                const double secs = (double) frames * spf / sr;
+                const double audioBytes = bytes > 0 ? (double) bytes : (double) (fileSize - start - p);
+                kbps = (int) std::lround (audioBytes * 8.0 / secs / 1000.0);
+                vbr = true;
+                return kbps > 0;
+            }
+            kbps = br;
+            return true;
+        }
+        const int vb = p + 4 + 32;
+        if (vb + 18 <= n && std::memcmp (b + vb, "VBRI", 4) == 0)
+        {
+            const auto bytes = u32 (vb + 10), frames = u32 (vb + 14);
+            if (frames > 0) { kbps = (int) std::lround (bytes * 8.0 / ((double) frames * spf / sr) / 1000.0); vbr = true; return kbps > 0; }
+        }
+        kbps = br;    // plain CBR
+        return true;
+    }
+    return false;
+}
+
 TrackInfo Library::infoFor (const juce::File& f) const
 {
     TrackInfo t;
     t.file = f;
+    t.size = f.getSize();
+    {
+        const juce::ScopedLock sl (cacheLock);
+        auto v = cache->getProperty (keyFor (f));
+        if (auto* o = v.getDynamicObject())
+            if ((juce::int64) o->getProperty ("size") == t.size)
+            {
+                if (o->hasProperty ("kbps")) { t.kbps = o->getProperty ("kbps"); t.vbr = o->getProperty ("vbr"); }
+                t.duration = o->getProperty ("dur");
+            }
+    }
+    if (f.hasFileExtension ("mp3"))
+    {
+        if (t.kbps == 0 && probeMp3Bitrate (f, t.kbps, t.vbr))
+        {
+            // remember it (read once per file)
+            const juce::ScopedLock sl (cacheLock);
+            auto cur = cache->getProperty (keyFor (f));
+            juce::DynamicObject::Ptr o = cur.getDynamicObject() != nullptr && (juce::int64) cur.getDynamicObject()->getProperty ("size") == t.size
+                                             ? cur.getDynamicObject() : new juce::DynamicObject();
+            o->setProperty ("size", t.size);
+            o->setProperty ("kbps", t.kbps);
+            o->setProperty ("vbr", t.vbr);
+            cache->setProperty (keyFor (f), juce::var (o.get()));
+        }
+    }
+    else if (! t.lossless() && t.duration > 1.0)
+    {
+        // AAC / OGG / WMA: average from size and length
+        t.kbps = (int) std::lround (t.size * 8.0 / t.duration / 1000.0);
+        t.vbr = true;
+    }
     {
         const juce::ScopedLock sl (cacheLock);
         auto v = cache->getProperty (keyFor (f));
         if (auto* o = v.getDynamicObject())
         {
-            if ((juce::int64) o->getProperty ("size") == f.getSize())
+            if ((juce::int64) o->getProperty ("size") == t.size)
             {
                 t.title = o->getProperty ("title").toString();
                 t.artist = o->getProperty ("artist").toString();

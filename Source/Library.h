@@ -15,7 +15,19 @@ struct TrackInfo
     int colour = 0;      // 0 none, 1..8 (track colour tag)
     int rating = 0;      // 0..5 stars
     int energy = 0;      // 1..10, 0 unknown
+    juce::int64 size = 0;
+    int kbps = 0;        // 0 = lossless or unknown
+    bool vbr = false;    // variable bitrate (kbps is the average)
+
+    bool lossless() const { return file.hasFileExtension ("wav;aif;aiff;flac;alac"); }
+    /** "MP3 320", "MP3 ~245" (VBR), "FLAC", "M4A 256" ... */
+    juce::String format() const;
+    /** For sorting: lossless first, then by bitrate. */
+    int qualityRank() const { return lossless() ? 100000 : kbps; }
 };
+
+/** MP3 bitrate from the first frame header (and its Xing / Info / VBRI header for VBR files). Reads only the start of the file. */
+bool probeMp3Bitrate (const juce::File&, int& kbps, bool& vbr);
 
 struct Playlist
 {

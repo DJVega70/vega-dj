@@ -469,6 +469,55 @@ int main (int argc, char** argv)
         }
     }
 
+    std::cout << "File type / bitrate" << std::endl;
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vegadj_mp3");
+        dir.deleteRecursively(); dir.createDirectory();
+        // hand-built MPEG-1 Layer III files: ID3 tag, then frames (320 kbps, 44.1 kHz, joint stereo: FF FB E0 64)
+        auto build = [&] (const juce::String& name, int brIndex, const char* tag, juce::uint32 frames, juce::uint32 bytes)
+        {
+            juce::MemoryOutputStream o;
+            const uint8_t id3[10] { 'I', 'D', '3', 3, 0, 0, 0, 0, 0x0f, 0x74 };   // 2036-byte tag (syncsafe)
+            o.write (id3, 10);
+            for (int i = 0; i < 2036; ++i) o.writeByte (0);
+            static const int br[16] { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };
+            const int len = 144 * br[brIndex] * 1000 / 44100;
+            for (int fr = 0; fr < 4; ++fr)
+            {
+                juce::MemoryBlock m ((size_t) len, true);
+                auto* b = static_cast<uint8_t*> (m.getData());
+                b[0] = 0xFF; b[1] = 0xFB; b[2] = (uint8_t) (brIndex << 4); b[3] = 0x64;
+                if (fr == 0 && tag != nullptr)
+                {
+                    std::memcpy (b + 36, tag, 4);
+                    b[43] = 3;   // flags: frames + bytes
+                    for (int k = 0; k < 4; ++k) { b[44 + k] = (uint8_t) (frames >> (24 - 8 * k)); b[48 + k] = (uint8_t) (bytes >> (24 - 8 * k)); }
+                }
+                o.write (m.getData(), m.getSize());
+            }
+            auto f = dir.getChildFile (name);
+            f.replaceWithData (o.getData(), o.getDataSize());
+            return f;
+        };
+        int kb = 0; bool vb = false;
+        check (probeMp3Bitrate (build ("cbr.mp3", 14, nullptr, 0, 0), kb, vb) && kb == 320 && ! vb, "MP3 CBR 320 read from the frame header");
+        check (probeMp3Bitrate (build ("info.mp3", 9, "Info", 0, 0), kb, vb) && kb == 128 && ! vb, "MP3 with LAME Info header = CBR 128");
+        // VBR: 10000 frames (261.2 s), 8 MB of audio -> 245 kbps average
+        check (probeMp3Bitrate (build ("vbr.mp3", 9, "Xing", 10000, 8000000), kb, vb) && vb && std::abs (kb - 245) <= 1, "MP3 VBR average from the Xing header (" + juce::String (kb) + ")");
+        TrackInfo ti; ti.file = dir.getChildFile ("x.flac");
+        check (ti.format() == "FLAC" && ti.lossless() && ti.qualityRank() > 320, "FLAC shown as lossless, sorts above any MP3");
+        ti.file = dir.getChildFile ("x.mp3"); ti.kbps = 245; ti.vbr = true;
+        check (ti.format() == "MP3 ~245", "label " + ti.format());
+        // real encoder output, when a folder of test MP3s is given
+        const auto real = juce::SystemStats::getEnvironmentVariable ("VEGA_MP3_DIR", {});
+        if (real.isNotEmpty())
+            for (const auto& e : juce::RangedDirectoryIterator (juce::File (real), false, "*.mp3"))
+            {
+                probeMp3Bitrate (e.getFile(), kb, vb);
+                std::cout << "        " << e.getFile().getFileName() << "  ->  " << kb << " kbps" << (vb ? " (VBR)" : "") << std::endl;
+            }
+    }
+
     std::cout << "Key sync" << std::endl;
     {
         int worst = 0; bool allOk = true;

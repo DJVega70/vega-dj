@@ -373,7 +373,8 @@ Result exportPlaylists (const juce::File& root, const std::vector<Playlist>& pla
         {
             depth = r->bitsPerSample > 0 ? (int) r->bitsPerSample : 16;
             const bool pcm = ext3 == "wav" || ext3 == "aif" || ext3 == "aiff";
-            kbps = pcm ? (int) (r->sampleRate * r->numChannels * depth / 1000) : (int) std::lround (f.getSize() * 8.0 / juce::jmax (1.0, t->lengthSeconds()) / 1000.0);
+            kbps = pcm ? (int) (r->sampleRate * r->numChannels * depth / 1000)
+                       : (info.kbps > 0 ? info.kbps : (int) std::lround (f.getSize() * 8.0 / juce::jmax (1.0, t->lengthSeconds()) / 1000.0));
         }
         o->setProperty ("sample_depth", depth);
         o->setProperty ("bitrate", kbps);

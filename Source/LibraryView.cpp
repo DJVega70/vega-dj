@@ -158,7 +158,7 @@ void SamplerView::itemDropped (const SourceDetails& s)
 // =====================================================================  LibraryView
 namespace
 {
-    enum LCols { colArt = 1, colTitle, colArtist, colBpm, colKey, colEnergy, colRating, colTime, colMatch };
+    enum LCols { colArt = 1, colTitle, colArtist, colBpm, colKey, colEnergy, colRating, colTime, colMatch, colType };
 }
 
 LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
@@ -171,6 +171,7 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
     h.addColumn ("KEY", colKey, 52, 40, 100, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("ENERGY", colEnergy, 62, 44, 100, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("RATING", colRating, 80, 60, 120, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("TYPE", colType, 76, 50, 140, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("TIME", colTime, 56, 44, 100, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("MATCH", colMatch, 230, 80, 600, juce::TableHeaderComponent::notSortable);
     h.setColumnVisible (colMatch, false);
@@ -277,7 +278,8 @@ void LibraryView::rebuild()
     {
         if (q.isEmpty()) return true;
         return t.title.containsIgnoreCase (q) || t.artist.containsIgnoreCase (q) || (t.bpm > 0 && juce::String ((int) std::lround (t.bpm)) == q)
-            || analysis::camelot (t.key).equalsIgnoreCase (q) || analysis::keyName (t.key).equalsIgnoreCase (q) || t.file.getFileName().containsIgnoreCase (q);
+            || analysis::camelot (t.key).equalsIgnoreCase (q) || analysis::keyName (t.key).equalsIgnoreCase (q) || t.file.getFileName().containsIgnoreCase (q)
+            || (q.length() >= 3 && t.format().containsIgnoreCase (q)) || (q.equalsIgnoreCase ("lossless") && t.lossless());
     };
     auto infoFor = [this] (const juce::File& f)
     {
@@ -344,6 +346,7 @@ void LibraryView::rebuild()
                 case colEnergy: c = cmp (a.energy, b.energy); break;
                 case colRating: c = cmp (a.rating, b.rating); break;
                 case colTime: c = cmp (a.duration, b.duration); break;
+                case colType: c = cmp (a.qualityRank(), b.qualityRank()); if (c == 0) c = a.format().compareNatural (b.format()); break;
                 default: break;
             }
             return sortFwd ? c < 0 : c > 0;
@@ -458,9 +461,19 @@ void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, 
         }
         case colTime: s = t.duration > 0 ? juce::String ((int) t.duration / 60) + ":" + juce::String ((int) t.duration % 60).paddedLeft ('0', 2) : "-"; break;
         case colMatch: s = row < (int) rowNote.size() ? rowNote[(size_t) row] : juce::String(); g.setColour (Theme::green); break;
+        case colType:
+            // lossless green; 256+ kbps normal; 192-255 yellow; under 192 red (sounds rough on a club system)
+            s = t.format();
+            g.setFont (Theme::ui (11.5f, true));
+            if (t.lossless()) g.setColour (Theme::green);
+            else if (t.kbps <= 0) g.setColour (Theme::textDim);
+            else if (t.kbps < 192) g.setColour (Theme::red);
+            else if (t.kbps < 256) g.setColour (Theme::yellow);
+            else g.setColour (played ? Theme::textDim : Theme::text);
+            break;
         default: break;
     }
-    g.drawText (s, 6, 0, w - 8, h, (col == colBpm || col == colKey || col == colTime) ? juce::Justification::centred : juce::Justification::centredLeft, true);
+    g.drawText (s, 6, 0, w - 8, h, (col == colBpm || col == colKey || col == colTime || col == colType) ? juce::Justification::centred : juce::Justification::centredLeft, true);
 }
 
 juce::Array<juce::File> LibraryView::selectedFiles() const
