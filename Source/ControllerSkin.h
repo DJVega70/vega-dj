@@ -6,7 +6,7 @@
 /** "CONTROLLER" skin: the whole 4-channel performance controller drawn on screen, every button, knob,
     fader, jog wheel and switch usable with the mouse (and the mouse wheel).
     Drawn in a fixed 1600 x 760 design space and scaled to fit. */
-class ControllerSkin : public juce::Component, private juce::Timer,
+class ControllerSkin : public juce::Component,
                        public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
@@ -46,7 +46,7 @@ public:
     void itemDragExit (const SourceDetails&) override { dropSide = -1; }
     void itemDropped (const SourceDetails&) override;
 
-private:
+public:
     enum class Kind { button, round, pad, knob, steps, vfader, tempo, xfader, sw3, jog, ring, selector };
     struct Ctl
     {
@@ -67,6 +67,7 @@ private:
         juce::StringArray stepNames;
     };
 
+private:
     void build();
     void buildDeck (int side);
     void buildMixer();
@@ -77,7 +78,19 @@ private:
     int hit (juce::Point<float> design) const;
     juce::Point<float> toDesign (juce::Point<float>) const;
     int sideAt (int x) const;
-    void timerCallback() override;
+    void frame();                                         // every screen refresh (vsync)
+    juce::Rectangle<int> screenRect (juce::Rectangle<float> design, float pad) const;
+    juce::uint64 signature (const Ctl&, int index) const;
+    juce::VBlankAttachment vblank { this, [this] { frame(); } };
+    std::vector<juce::uint64> sigs;
+    juce::uint64 fxSig = 0, globalSig = 0;
+    std::array<int, 7> meterSeg { -1, -1, -1, -1, -1, -1, -1 };
+    std::array<juce::uint64, 2> jogSig {};
+    std::array<double, 4> shownPos {};                    // playhead, smoothed between audio blocks
+    std::array<bool, 4> shownValid {};
+    double lastFrameTime = 0;
+    int frameCount = 0;
+    double fpsMark = 0;
 
     void drawStatic (juce::Graphics&);
     void drawCtl (juce::Graphics&, const Ctl&, bool over, bool down);
@@ -91,6 +104,9 @@ private:
     std::vector<Ctl> ctls;
     juce::Image staticLayer;
     std::array<juce::Image, 4> stripImg;     // jog-screen waveforms
+    std::array<juce::Image, 2> jogLayer;     // LED ring + platter + bezel, redrawn only when they change
+    std::array<juce::uint64, 2> jogLayerKey {};
+    std::array<juce::Rectangle<int>, 2> lastMarker;
     juce::AffineTransform toScreen;
     float scale = 1.0f;
 

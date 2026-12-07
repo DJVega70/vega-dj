@@ -226,7 +226,7 @@ namespace
 }
 
 MainComponent::MainComponent()
-    : vblank (this, [this] { waves.repaint(); })
+    : vblank (this, [this] { if (waves.isShowing()) { waves.tick(); waves.repaint(); } })
 {
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
     juce::PropertiesFile::Options o;

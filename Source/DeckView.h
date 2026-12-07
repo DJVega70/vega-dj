@@ -8,6 +8,25 @@ class WaveformStack : public juce::Component, public juce::FileDragAndDropTarget
 {
 public:
     explicit WaveformStack (Engine&);
+    /** Once per screen refresh: glides the playheads between audio blocks so scrolling is smooth. */
+    void tick()
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        const double dt = lastTick > 0 ? juce::jlimit (0.0, 0.1, now - lastTick) : 0.0;
+        lastTick = now;
+        for (size_t i = 0; i < 4; ++i)
+        {
+            const auto& d = *engineRef.decks[i];
+            const double raw = d.posSec.load();
+            if (! d.playing.load() || d.jogTouch.load()) { shown[i] = raw; continue; }
+            const double predicted = shown[i] + dt * d.rate.load() * (d.reversing.load() ? -1.0 : 1.0);
+            const double err = raw - predicted;
+            shown[i] = std::abs (err) > 0.08 ? raw : predicted + err * 0.12;
+        }
+    }
+    std::array<double, 4> shown {};
+    double lastTick = 0;
+    Engine& engineRef;
     std::function<void (int deck, const juce::File&)> onLoadFile;
 
     // drop a track on a deck's waveform to load it

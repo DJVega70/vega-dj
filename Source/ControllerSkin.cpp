@@ -52,7 +52,7 @@ ControllerSkin::ControllerSkin (Engine& e, Ddj1000& c) : engine (e), ctl (c)
     setOpaque (true);
     setWantsKeyboardFocus (false);
     build();
-    startTimerHz (30);
+    sigs.assign (ctls.size(), 0);
 }
 
 ControllerSkin::~ControllerSkin()
@@ -641,7 +641,6 @@ void ControllerSkin::mouseDown (const juce::MouseEvent& e)
         }
         default: break;
     }
-    repaint();
 }
 
 void ControllerSkin::mouseDrag (const juce::MouseEvent& e)
@@ -696,7 +695,6 @@ void ControllerSkin::mouseDrag (const juce::MouseEvent& e)
         }
         default: break;
     }
-    repaint();
 }
 
 void ControllerSkin::mouseUp (const juce::MouseEvent&)
@@ -722,7 +720,6 @@ void ControllerSkin::mouseUp (const juce::MouseEvent&)
     if (c.label != "SHIFT" && usedShift) { shiftLatch = false; usedShift = false; }
     mouseShift = rightShift = false;
     active = -1;
-    repaint();
 }
 
 void ControllerSkin::mouseDoubleClick (const juce::MouseEvent& e)
@@ -758,7 +755,6 @@ void ControllerSkin::mouseWheelMove (const juce::MouseEvent& e, const juce::Mous
         case Kind::jog: deck (c.side).jogBendTicks.fetch_add ((int) (dy * 400.0f)); break;   // nudge
         default: break;
     }
-    repaint();
 }
 
 void ControllerSkin::filesDropped (const juce::StringArray& files, int x, int)
@@ -776,15 +772,127 @@ void ControllerSkin::itemDropped (const SourceDetails& s)
     if (side >= 0 && f.existsAsFile() && onLoadFile) onLoadFile (deckOf (side), f);
 }
 
-void ControllerSkin::timerCallback()
+// =====================================================================  frames: redraw only what changed
+juce::Rectangle<int> ControllerSkin::screenRect (juce::Rectangle<float> r, float pad) const
 {
-    if (! isShowing()) return;
-    // full speed while something moves (a deck playing, meters falling, a control in use); a slow refresh when idle saves the GPU
-    bool busy = active >= 0 || juce::Time::getMillisecondCounter() < toastUntil || engine.micMode.load() != 0;
-    for (int i = 0; i < 4 && ! busy; ++i)
-        busy = engine.decks[(size_t) i]->playing.load() || engine.decks[(size_t) i]->jogTouch.load() || engine.channels[(size_t) i].peak.load() > 0.001f;
-    busy = busy || engine.masterPeakL.load() > 0.001f;
-    if (busy || ++idleTick % 6 == 0) repaint();
+    return r.expanded (pad).transformedBy (toScreen).getSmallestIntegerContainer().expanded (1);
+}
+
+namespace
+{
+    inline juce::uint64 mix (juce::uint64 h, juce::uint64 v) { return (h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2))); }
+    inline juce::uint64 fbits (float f) { juce::uint32 u; std::memcpy (&u, &f, 4); return u; }
+}
+
+juce::uint64 ControllerSkin::signature (const Ctl& c, int index) const
+{
+    juce::uint64 h = 1469598103934665603ULL;
+    h = mix (h, (juce::uint64) (index == hover) | ((juce::uint64) (index == active) << 1) | ((juce::uint64) shifted() << 2));
+    if (c.lit) h = mix (h, c.lit() ? 7u : 3u);
+    if (c.litCol) h = mix (h, c.litCol().getARGB());
+    if (c.text) h = mix (h, (juce::uint64) c.text().hashCode64());
+    if (c.get) h = mix (h, fbits (c.get()));
+    if (c.kind == Kind::selector) h = mix (h, fbits (browseTurn));
+    if (c.kind == Kind::ring) h = mix (h, (juce::uint64) (engine.beatStem.load() + 2));
+    if (c.kind == Kind::tempo && c.side >= 0) { const auto& d = deck (c.side); h = mix (h, (juce::uint64) d.tempoRange.load() * 31 + (juce::uint64) d.sync.load()); }
+    return h;
+}
+
+static void DBG_LOG (const ControllerSkin::Ctl& c) { std::fprintf (stderr, "dirty %s %d %.0f,%.0f\n", c.label.toRawUTF8(), (int) c.kind, c.r.getX(), c.r.getY()); }
+void ControllerSkin::frame()
+{
+    if (! isShowing() || getWidth() <= 0) return;
+    ++frameCount;
+    if (std::getenv ("VEGA_SKIN_DEBUG") != nullptr && frameCount % 120 == 0) std::fprintf (stderr, "fps %.1f\n", 120.0 / (juce::Time::getMillisecondCounterHiRes() * 0.001 - fpsMark)), fpsMark = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const double dt = lastFrameTime > 0 ? juce::jlimit (0.0, 0.1, now - lastFrameTime) : 0.0;
+    lastFrameTime = now;
+
+    // playheads glide between audio blocks (the audio thread only reports a new position every block)
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto& d = *engine.decks[(size_t) i];
+        const double raw = d.posSec.load();
+        auto& s = shownPos[(size_t) i];
+        if (! shownValid[(size_t) i] || ! d.playing.load() || d.jogTouch.load()) { s = raw; shownValid[(size_t) i] = true; continue; }
+        const double predicted = s + dt * d.rate.load() * (d.reversing.load() ? -1.0 : 1.0);
+        const double err = raw - predicted;
+        s = std::abs (err) > 0.08 ? raw : predicted + err * 0.12;   // big jump (cue, loop, beat jump): snap
+    }
+
+    // the jog screens: every frame while they move, a few times a second otherwise
+    for (int side = 0; side < 2; ++side)
+    {
+        const auto& d = deck (side);
+        const bool moving = d.playing.load() || d.jogTouch.load() || std::abs (shownPos[(size_t) deckOf (side)] - d.posSec.load()) > 1.0e-4;
+        juce::uint64 h = mix ((juce::uint64) deckOf (side), fbits ((float) d.posSec.load()));
+        h = mix (h, (juce::uint64) (juce::pointer_sized_int) d.track().get());
+        h = mix (h, fbits (d.tempo.load())); h = mix (h, fbits ((float) d.effBpm.load()));
+        h = mix (h, (juce::uint64) (d.keyShift.load() + 64) | ((juce::uint64) d.sync.load() << 8) | ((juce::uint64) d.syncMaster.load() << 9)
+                    | ((juce::uint64) d.keylock.load() << 10) | ((juce::uint64) d.looping.load() << 11) | ((juce::uint64) d.slip.load() << 12) | ((juce::uint64) d.tempoRange.load() << 13));
+        for (int k = 0; k < 8; ++k) h = mix (h, fbits ((float) d.hotSec[(size_t) k].load()));
+        h = mix (h, fbits ((float) d.cueSec.load())); h = mix (h, fbits ((float) d.loopInSec.load()));
+        const bool blink = d.track() != nullptr && d.track()->lengthSeconds() - d.posSec.load() < 30.0;
+        h = mix (h, (juce::uint64) d.jogTouch.load());
+        const float ox = side == 0 ? 0.0f : 1055.0f;
+        const juce::Point<float> jc (ox + 275, 345);
+        const bool stateChanged = h != jogSig[(size_t) side];
+        const bool timeChanged = stateChanged || moving || blink;   // position-only changes don't alter h when posSec is equal
+        if (stateChanged && ! moving) { jogSig[(size_t) side] = h; repaint (screenRect (circ (jc.x, jc.y, jogLedR + 14), 2)); }
+        else if (timeChanged || frameCount % 15 == 0)
+        {
+            jogSig[(size_t) side] = h;
+            // moving: only the screen and the little platter marker need drawing
+            repaint (screenRect (circ (jc.x, jc.y, jogDispR + 2), 1));
+            const float rot = (float) std::fmod (shownPos[(size_t) deckOf (side)] * (100.0 / 3.0 / 60.0) * juce::MathConstants<double>::twoPi, juce::MathConstants<double>::twoPi);
+            const auto m = jc.getPointOnCircumference (jogLedR - 14, rot);
+            const auto mr = screenRect (circ (m.x, m.y, 4.0f), 1);
+            repaint (lastMarker[(size_t) side]);
+            repaint (mr);
+            lastMarker[(size_t) side] = mr;
+        }
+    }
+
+    // controls whose state changed
+    if (sigs.size() != ctls.size()) sigs.assign (ctls.size(), 0);
+    for (size_t i = 0; i < ctls.size(); ++i)
+    {
+        if (ctls[i].kind == Kind::jog) continue;
+        const auto s = signature (ctls[i], (int) i);
+        if (s != sigs[i]) { sigs[i] = s; if (std::getenv ("VEGA_SKIN_DEBUG") != nullptr) DBG_LOG (ctls[i]); repaint (screenRect (ctls[i].r, ctls[i].kind == Kind::steps ? 22.0f : ctls[i].kind == Kind::tempo ? 20.0f : 10.0f)); }
+    }
+
+    // meters: each column only when one of its segments changes (the knobs around them stay untouched)
+    {
+        auto seg = [] (float pk) { return juce::jlimit (0, 15, (int) std::floor ((juce::Decibels::gainToDecibels (pk, -60.0f) + 24.0f) / (27.0f / 14.0f)) + 1); };
+        std::array<int, 7> now {};
+        for (int s2 = 0; s2 < 4; ++s2) now[(size_t) s2] = seg (engine.channels[(size_t) stripChannel[s2]].peak.load());
+        now[4] = seg (engine.masterPeakL.load()); now[5] = seg (engine.masterPeakR.load());
+        now[6] = engine.micMode.load() != 0 ? seg (engine.micPeak.load()) + 16 * engine.micMode.load() : 0;
+        const juce::Rectangle<float> cols[] { { mixX + stripX[0] - 38, 130, 5, 168 }, { mixX + stripX[1] - 38, 130, 5, 168 },
+                                              { mixX + stripX[2] - 38, 130, 5, 168 }, { mixX + stripX[3] - 38, 130, 5, 168 },
+                                              { mixX + 449, 138, 10, 136 }, { mixX + 471, 138, 10, 136 }, { mixX + 74, 80, 4, 160 } };
+        for (size_t k = 0; k < now.size(); ++k)
+            if (now[k] != meterSeg[k]) { meterSeg[k] = now[k]; repaint (screenRect (cols[k], 1)); }
+    }
+
+    // BEAT FX screen, toast, SHIFT hint
+    {
+        juce::uint64 h = (juce::uint64) engine.beatType.load();
+        h = h * 64 + (juce::uint64) engine.beatFrac.load(); h = h * 8 + (juce::uint64) engine.beatChannel.load();
+        h = h * 8 + (juce::uint64) (engine.beatStem.load() + 1); h = h * 2 + (juce::uint64) engine.beatOn.load();
+        h = h * 128 + (juce::uint64) std::lround (engine.beatLevel.load() * 100.0f);
+        if (h != fxSig) { fxSig = h; repaint (screenRect ({ mixX + 428, 423, 74, 46 }, 2)); }
+        const bool toastOn = toastText.isNotEmpty() && juce::Time::getMillisecondCounter() < toastUntil;
+        const juce::uint64 g = (juce::uint64) toastText.hashCode64() * 4 + (juce::uint64) toastOn * 2 + (juce::uint64) shiftLatch + (juce::uint64) (dropSide + 1) * 1000003ULL;
+        if (g != globalSig)
+        {
+            if ((g / 1000003ULL) != (globalSig / 1000003ULL)) repaint();   // drop highlight: whole skin
+            globalSig = g;
+            repaint (screenRect ({ mixX + 40, 2, 430, 26 }, 2));
+            repaint (screenRect ({ mixX, 740, 510, 18 }, 2));
+        }
+    }
 }
 
 // =====================================================================  painting
@@ -809,7 +917,11 @@ void ControllerSkin::paint (juce::Graphics& g)
 
     g.addTransform (toScreen);
     for (size_t i = 0; i < ctls.size(); ++i)
+    {
+        const float pad = ctls[i].kind == Kind::jog ? 2.0f : ctls[i].kind == Kind::steps ? 22.0f : ctls[i].kind == Kind::tempo ? 20.0f : 10.0f;
+        if (! g.clipRegionIntersects (ctls[i].r.expanded (pad).getSmallestIntegerContainer())) continue;
         drawCtl (g, ctls[i], (int) i == hover, (int) i == active);
+    }
     drawMeters (g);
     drawBeatFxDisplay (g);
 
@@ -1295,58 +1407,69 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
     const auto t = d.track();
     const bool touched = d.jogTouch.load();
 
-    // LED ring
-    for (int k = 4; k >= 1; --k)
-    {
-        g.setColour (col.withAlpha ((touched ? 0.12f : 0.07f) * (5 - k)));
-        g.drawEllipse (circ (ctr.x, ctr.y, jogLedR + 1), (float) k * 3.0f);
-    }
-    g.setColour (col.withAlpha (touched ? 1.0f : 0.8f));
-    g.drawEllipse (circ (ctr.x, ctr.y, jogLedR + 1), 2.2f);
-
-    // platter (rotates with the music, 33 1/3 rpm)
-    const float rot = (float) std::fmod (d.posSec.load() * (100.0 / 3.0 / 60.0) * juce::MathConstants<double>::twoPi, juce::MathConstants<double>::twoPi);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1c1c20), ctr.x - 80, ctr.y - 120, juce::Colour (0xff060607), ctr.x + 80, ctr.y + 120, false));
-    g.fillEllipse (circ (ctr.x, ctr.y, jogLedR - 3));
-    g.setColour (juce::Colours::white.withAlpha (0.03f));
-    for (int k = 0; k < 3; ++k) g.drawEllipse (circ (ctr.x, ctr.y, jogDispR + 20 + k * 9.0f), 0.8f);
-    // sheen that turns with the platter
-    {
-        juce::Path sheen;
-        sheen.addPieSegment (circ (ctr.x, ctr.y, jogLedR - 5), rot - 0.35f, rot + 0.35f, (jogDispR + 15) / (jogLedR - 5));
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
-        g.fillPath (sheen);
-        const auto m = ctr.getPointOnCircumference (jogLedR - 14, rot);
-        g.setColour (col.withAlpha (0.9f));
-        g.fillEllipse (circ (m.x, m.y, 3.0f));
-    }
-
-    // ---------------- centre display (all the deck information, like the hardware's jog screen)
+    const double shown = shownPos[(size_t) di];
+    const float rot = (float) std::fmod (shown * (100.0 / 3.0 / 60.0) * juce::MathConstants<double>::twoPi, juce::MathConstants<double>::twoPi);
     const float R = jogDispR;
     const auto disp = circ (ctr.x, ctr.y, R);
-    // bezel: DECK, deck numbers, SYNC / BEAT SYNC / MASTER
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a40), ctr.x, ctr.y - R - 14, juce::Colour (0xff121214), ctr.x, ctr.y + R + 14, false));
-    g.fillEllipse (disp.expanded (14));
-    g.setColour (juce::Colours::black);
-    g.fillEllipse (disp);
+
+    // everything that only changes with the deck / touch / sync state is drawn once into an image (cheap to redraw per frame)
+    const float px = scale * juce::jmax (1.0f, staticScale);
+    const float RR = jogLedR + 14;
+    const auto layerArea = circ (ctr.x, ctr.y, RR);
+    const juce::uint64 key = (juce::uint64) di | ((juce::uint64) touched << 3) | ((juce::uint64) d.sync.load() << 4) | ((juce::uint64) d.syncMaster.load() << 5)
+                             | ((juce::uint64) std::lround (px * 1000.0f) << 8);
+    auto& layer = jogLayer[(size_t) c.side];
+    if (! layer.isValid() || jogLayerKey[(size_t) c.side] != key)
     {
+        jogLayerKey[(size_t) c.side] = key;
+        const int size = juce::jmax (8, (int) std::ceil (RR * 2 * px));
+        layer = juce::Image (juce::Image::ARGB, size, size, true);
+        juce::Graphics lg (layer);
+        lg.addTransform (juce::AffineTransform::translation (-(ctr.x - RR), -(ctr.y - RR)).scaled (px));
+        // LED ring
+        for (int k = 4; k >= 1; --k)
+        {
+            lg.setColour (col.withAlpha ((touched ? 0.12f : 0.07f) * (5 - k)));
+            lg.drawEllipse (circ (ctr.x, ctr.y, jogLedR + 1), (float) k * 3.0f);
+        }
+        lg.setColour (col.withAlpha (touched ? 1.0f : 0.8f));
+        lg.drawEllipse (circ (ctr.x, ctr.y, jogLedR + 1), 2.2f);
+        // platter
+        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xff1c1c20), ctr.x - 80, ctr.y - 120, juce::Colour (0xff060607), ctr.x + 80, ctr.y + 120, false));
+        lg.fillEllipse (circ (ctr.x, ctr.y, jogLedR - 3));
+        lg.setColour (juce::Colours::white.withAlpha (0.03f));
+        for (int k = 0; k < 3; ++k) lg.drawEllipse (circ (ctr.x, ctr.y, jogDispR + 20 + k * 9.0f), 0.8f);
+        // bezel: DECK, deck numbers, SYNC / BEAT SYNC / MASTER
+        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a40), ctr.x, ctr.y - R - 14, juce::Colour (0xff121214), ctr.x, ctr.y + R + 14, false));
+        lg.fillEllipse (disp.expanded (14));
+        lg.setColour (juce::Colours::black);
+        lg.fillEllipse (disp);
         const int other = di < 2 ? di + 2 : di - 2;
-        txtC (g, ctr.x, ctr.y - R - 7, "DECK", 6.5f, cPrint);
+        txtC (lg, ctr.x, ctr.y - R - 7, "DECK", 6.5f, cPrint);
         const auto pl = ctr.getPointOnCircumference (R + 7, -0.5f), pr = ctr.getPointOnCircumference (R + 7, 0.5f);
-        txtC (g, pl.x, pl.y, juce::String (other + 1), 8.5f, cPrintDim);
-        txtC (g, pr.x, pr.y, juce::String (di + 1), 9.5f, col);
-        auto arcText = [&] (const juce::String& s, float angle, juce::Colour c)
+        txtC (lg, pl.x, pl.y, juce::String (other + 1), 8.5f, cPrintDim);
+        txtC (lg, pr.x, pr.y, juce::String (di + 1), 9.5f, col);
+        auto arcText = [&] (const juce::String& s, float angle, juce::Colour tc)
         {
             const auto p = ctr.getPointOnCircumference (R + 7, angle);
-            g.saveState();
-            g.addTransform (juce::AffineTransform::rotation (angle - juce::MathConstants<float>::pi, p.x, p.y));
-            txtC (g, p.x, p.y, s, 6.0f, c);
-            g.restoreState();
+            lg.saveState();
+            lg.addTransform (juce::AffineTransform::rotation (angle - juce::MathConstants<float>::pi, p.x, p.y));
+            txtC (lg, p.x, p.y, s, 6.0f, tc);
+            lg.restoreState();
         };
         arcText ("SYNC", juce::MathConstants<float>::pi * 1.22f, d.sync.load() ? cBlue.brighter (0.3f) : cPrintDim);
         arcText ("BEAT SYNC", juce::MathConstants<float>::pi, cPrint);
         arcText ("MASTER", juce::MathConstants<float>::pi * 0.78f, d.syncMaster.load() ? cOrange : cPrintDim);
     }
+    g.drawImage (layer, layerArea);
+
+    // platter marker (turns with the music, 33 1/3 rpm)
+    {
+        const auto m = ctr.getPointOnCircumference (jogLedR - 14, rot);
+        g.setColour (col.withAlpha (0.9f));
+        g.fillEllipse (circ (m.x, m.y, 3.0f));
+    }
+
     if (t == nullptr)
     {
         paint::vegaLogo (g, circ (ctr.x, ctr.y - 4, R - 22), 0.95f);
@@ -1355,15 +1478,11 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
         return;
     }
 
-    const double len = t->lengthSeconds(), pos = d.posSec.load();
+    const double len = t->lengthSeconds(), pos = shown;
     const double remain = len - pos;
     const bool warn = remain < 30.0 && d.playing.load() && (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
 
     g.saveState();
-    {
-        juce::Path clip; clip.addEllipse (disp.reduced (1));
-        g.reduceClipRegion (clip);
-    }
 
     // artwork (top)
     if (artFor)
@@ -1401,7 +1520,7 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
         const float ps = scale * juce::jmax (1.0f, staticScale);
         const int w = juce::jmax (8, (int) (strip.getWidth() * ps)), h = juce::jmax (8, (int) (strip.getHeight() * ps));
         auto& img = stripImg[(size_t) di];
-        if (img.getWidth() != w || img.getHeight() != h) img = juce::Image (juce::Image::ARGB, w, h, true);
+        if (img.getWidth() != w || img.getHeight() != h) img = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
         {
             juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
             auto px = [] (juce::Colour c) { return juce::PixelARGB (c.getAlpha(), c.getRed(), c.getGreen(), c.getBlue()); };
@@ -1410,8 +1529,11 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
             const double colsPerSec = t->sampleRate / Track::waveHop, secPerPx = span / w;
             const int nCols = (int) t->wLow.size();
             const float mid = h * 0.5f;
+            const juce::PixelARGB clear (0, 0, 0, 0);
+            const float r2 = (R - 1.0f) * (R - 1.0f);
             for (int x = 0; x < w; ++x)
             {
+                const float dx = ((float) x + 0.5f) / (float) w * 2.0f * R - R;
                 const double t0 = pos + (x - w * 0.5) * secPerPx;
                 const int c0 = (int) std::floor (t0 * colsPerSec), c1 = juce::jmax (c0 + 1, (int) std::floor ((t0 + secPerPx) * colsPerSec));
                 int lo = 0, mi = 0, hi = 0;
@@ -1426,17 +1548,21 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
                     const int dy = (int) std::abs (y - mid);
                     auto p = bg;
                     if (dy <= aHi) p = past ? hiD : hiP; else if (dy <= aMi) p = past ? midD : midP; else if (dy <= aLo) p = past ? lowD : lowP;
+                    const float ddy = ((float) y + 0.5f) / (float) h * 40.0f - 20.0f;
+                    if (dx * dx + ddy * ddy > r2) p = clear;
                     *(juce::PixelARGB*) bd.getPixelPointer (x, y) = p;
                 }
             }
         }
         g.drawImage (img, strip);
         auto xFor = [&] (double sec) { return (float) (strip.getCentreX() + (sec - pos) / span * strip.getWidth()); };
+        const float halfIn = std::sqrt (R * R - 22.0f * 22.0f) - 1.0f, halfFlag = std::sqrt (R * R - 31.0f * 31.0f) - 5.0f;
+        auto inside = [&] (float x, float half) { return std::abs (x - ctr.x) <= half; };
         // loop
         const double li = d.loopInSec.load(), lo = d.loopOutSec.load();
         if (li >= 0)
         {
-            const float x0 = xFor (li), x1 = lo > li ? xFor (lo) : x0 + 1.5f;
+            const float x0 = juce::jlimit (ctr.x - halfIn, ctr.x + halfIn, xFor (li)), x1 = juce::jlimit (ctr.x - halfIn, ctr.x + halfIn, lo > li ? xFor (lo) : xFor (li) + 1.5f);
             g.setColour (cOrange.withAlpha (d.looping.load() ? 0.28f : 0.12f));
             g.fillRect (juce::Rectangle<float> (x0, strip.getY(), x1 - x0, strip.getHeight()));
         }
@@ -1447,6 +1573,7 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
             for (double b = b0; b <= b1 && b - b0 < 64; b += 1.0)
             {
                 const float x = xFor (t->timeAtBeat (b));
+                if (! inside (x, halfIn)) continue;
                 const bool bar = std::fmod (b, 4.0) == 0.0;
                 g.setColour (bar ? Theme::red : juce::Colours::white.withAlpha (0.55f));
                 g.fillRect (x - 0.5f, strip.getBottom() - (bar ? 6.0f : 4.0f), 1.0f, bar ? 6.0f : 4.0f);
@@ -1459,6 +1586,7 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
             const double hs = d.hotSec[(size_t) i].load();
             if (hs < 0 || std::abs (hs - pos) > span * 0.5) continue;
             const float x = xFor (hs);
+            if (! inside (x, halfFlag)) continue;
             g.setColour (Theme::hotCue (i));
             g.fillRect (x - 0.5f, strip.getY(), 1.0f, strip.getHeight());
             const juce::Rectangle<float> flag (x - 4.5f, strip.getY() - 10, 9, 9);
@@ -1467,7 +1595,7 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
         }
         // cue point
         const float cx = xFor (d.cueSec.load());
-        if (std::abs (cx - strip.getCentreX()) < strip.getWidth() * 0.5f)
+        if (inside (cx, halfFlag))
         {
             juce::Path tri; tri.addTriangle (cx - 3.5f, strip.getBottom() + 6, cx + 3.5f, strip.getBottom() + 6, cx, strip.getBottom());
             g.setColour (cOrange); g.fillPath (tri);

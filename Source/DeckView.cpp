@@ -23,7 +23,7 @@ namespace
 }
 
 // =====================================================================================  WaveformStack
-WaveformStack::WaveformStack (Engine& e) : engine (e) { setOpaque (true); }
+WaveformStack::WaveformStack (Engine& e) : engineRef (e), engine (e) { setOpaque (true); }
 
 juce::Rectangle<int> WaveformStack::laneBounds (int lane) const
 {
@@ -78,8 +78,8 @@ void WaveformStack::drawLane (juce::Graphics& g, juce::Rectangle<int> r, int d)
 
     const int w = r.getWidth(), h = r.getHeight();
     if (laneImage.getWidth() != w || laneImage.getHeight() != h)
-        laneImage = juce::Image (juce::Image::ARGB, w, h, true);
-    const double pos = deck.posSec.load();
+        laneImage = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());   // rewritten every frame: keep it in RAM
+    const double pos = shown[(size_t) d];
     const double rate = juce::jmax (0.05, deck.rate.load());
     const double span = windowSec * rate;                    // track seconds across the lane
     const double secPerPx = span / w;
