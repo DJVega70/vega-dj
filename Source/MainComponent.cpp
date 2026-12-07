@@ -242,6 +242,19 @@ MainComponent::MainComponent()
     for (auto& d : engine.decks) d->jogTicksPerRev.store ((float) p->getIntValue ("jogTicks", 1024));
     auto saved = p->getXmlValue ("audioDevice");
     engine.start (saved.get());
+    if (engine.fallbackNote.isNotEmpty())
+    {
+        // e.g. the DDJ-1000 driver is busy, unplugged, or not available for this PC (Windows on ARM)
+        if (engine.routing.load() != 0 && engine.numOutputs.load() < 4) engine.routing.store (0);
+        juce::MessageManager::callAsync ([note = engine.fallbackNote]
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Playing through this computer's speakers",
+                note + "\n\nThe DDJ-1000's controls still work. For its own sound card (MASTER out + headphone cue), the Pioneer driver has to load: "
+                "close rekordbox / FL Studio, re-plug the DDJ, then pick DDJ-1000 ASIO in SETTINGS.\n\n"
+                "On Snapdragon (ARM) laptops Pioneer has no DDJ-1000 audio driver - the sound stays on the computer's output. "
+                "To cue in headphones there, choose \"Split mono\" in SETTINGS > Output routing (cue in the left ear, master in the right).");
+        });
+    }
 
     stems.addChangeListener (this);
     autoStems = p->getBoolValue ("autoStems", true);

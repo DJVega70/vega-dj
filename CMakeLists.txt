@@ -53,12 +53,19 @@ endif()
 # USB export helper (Rust, uses rekordcrate - MPL-2.0) - writes the rekordbox device database for CDJs
 option(VEGA_USB_HELPER "Build the USB export helper (needs Rust / cargo)" ON)
 find_program(CARGO_EXE cargo)
+set(VEGA_CARGO_TARGET "" CACHE STRING "Rust target triple for the USB helper (empty = host), e.g. aarch64-pc-windows-msvc")
 if (VEGA_USB_HELPER AND CARGO_EXE)
     set(VEGA_USB_TARGET_DIR ${CMAKE_BINARY_DIR}/usb-export)
-    set(VEGA_USB_EXE ${VEGA_USB_TARGET_DIR}/release/VegaUsbExport${CMAKE_EXECUTABLE_SUFFIX})
+    if (VEGA_CARGO_TARGET)
+        set(VEGA_USB_EXE ${VEGA_USB_TARGET_DIR}/${VEGA_CARGO_TARGET}/release/VegaUsbExport${CMAKE_EXECUTABLE_SUFFIX})
+        set(VEGA_CARGO_TARGET_ARG --target ${VEGA_CARGO_TARGET})
+    else()
+        set(VEGA_USB_EXE ${VEGA_USB_TARGET_DIR}/release/VegaUsbExport${CMAKE_EXECUTABLE_SUFFIX})
+        set(VEGA_CARGO_TARGET_ARG "")
+    endif()
     add_custom_target(VegaUsbExport ALL
         COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${VEGA_USB_TARGET_DIR}
-                ${CARGO_EXE} build --release --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/tools/usb-export/Cargo.toml
+                ${CARGO_EXE} build --release ${VEGA_CARGO_TARGET_ARG} --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/tools/usb-export/Cargo.toml
         BYPRODUCTS ${VEGA_USB_EXE}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tools/usb-export
         USES_TERMINAL)
@@ -162,8 +169,12 @@ function(vega_stem_variant suffix arch)
         target_compile_options(${lib} PUBLIC -O3 -w ${arch})
     endif()
 endfunction()
+# ARM64 Windows (Snapdragon): no AVX2 build - Eigen uses NEON there
+if (MSVC AND NOT CMAKE_GENERATOR_PLATFORM MATCHES "ARM64" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64")
+    set(VEGA_X86_WINDOWS ON)
+endif()
 vega_stem_variant("" "")
-if (MSVC)
+if (VEGA_X86_WINDOWS)
     vega_stem_variant("_avx2" "/arch:AVX2")
 endif()
 
@@ -180,7 +191,7 @@ function(vega_stem_helper target lib)
                        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${target}>" "$<TARGET_FILE_DIR:VegaDJ>")
 endfunction()
 vega_stem_helper(VegaStemHelper vega_demucs)
-if (MSVC)
+if (VEGA_X86_WINDOWS)
     vega_stem_helper(VegaStemHelperAVX2 vega_demucs_avx2)
 endif()
 

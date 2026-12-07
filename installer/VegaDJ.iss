@@ -7,6 +7,12 @@
 #ifndef SrcDir
   #define SrcDir "..\dist"
 #endif
+#ifndef Arch
+  #define Arch "x64compatible"
+#endif
+#ifndef OutName
+  #define OutName "VegaProductions-DJ-Setup"
+#endif
 #define Product "Vega Productions DJ"
 #define ExeName Product + ".exe"
 
@@ -21,15 +27,15 @@ DefaultGroupName=Vega Productions
 DisableProgramGroupPage=yes
 LicenseFile={#SrcDir}\LICENSE
 OutputDir=..\installer-out
-OutputBaseFilename=VegaProductions-DJ-Setup
+OutputBaseFilename={#OutName}
 SetupIconFile=..\Resources\VegaDJ.ico
 UninstallDisplayIcon={app}\{#ExeName}
 UninstallDisplayName={#Product}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#Arch}
+ArchitecturesInstallIn64BitMode={#Arch}
 CloseApplications=yes
 PrivilegesRequiredOverridesAllowed=dialog
 
@@ -39,7 +45,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 [Files]
 Source: "{#SrcDir}\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\VegaStemHelper.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SrcDir}\VegaStemHelperAVX2.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SrcDir}\VegaStemHelperAVX2.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SrcDir}\VegaUsbExport.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

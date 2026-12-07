@@ -108,6 +108,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.
 - Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
 
+**Snapdragon / ARM Windows laptops** (Galaxy Book4 Edge, Surface Pro 11, ...)
+- Install `VegaProductions-DJ-Setup-ARM64.exe`: the app runs natively there (full speed).
+- Pioneer has no DDJ-1000 audio driver for ARM Windows: the DDJ's controls work (MIDI), but its sound card doesn't - the music plays through the laptop's own output. For headphone cueing on a 2-output device choose **Split mono** in Settings > Output routing.
+- If the chosen audio device can't be opened (DDJ unplugged, driver busy because rekordbox / FL Studio has it, or no driver), the app now falls back to the computer's speakers by itself and says so.
+
 **CONTROLLER skin (top bar: CONTROLLER)**
 - The whole 4-channel performance controller on screen, every control usable with the mouse: click buttons and pads, drag knobs up/down (hold Shift for fine moves, double-click to reset), drag faders, scroll the mouse wheel over any knob or fader.
 - **Jog wheels:** drag around the platter to scratch (VINYL) or move the cue point when paused; drag the outer ring to nudge; SHIFT + jog searches. JOG FEEL sets the speed.

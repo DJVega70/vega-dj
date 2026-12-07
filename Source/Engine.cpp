@@ -70,6 +70,36 @@ void Engine::start (const juce::XmlElement* saved)
         };
         if (! tryType ("ASIO")) tryType ("Windows Audio");
     }
+
+    // nothing open (DDJ driver missing or busy): play through the computer's own output so there is always sound
+    if (deviceManager.getCurrentAudioDevice() == nullptr)
+    {
+        const juce::String wanted = saved != nullptr ? saved->getStringAttribute ("audioOutputDeviceName", saved->getStringAttribute ("audioDeviceName")) : juce::String ("DDJ-1000");
+        for (const char* typeName : { "Windows Audio", "DirectSound", "ALSA", "CoreAudio" })
+        {
+            bool found = false;
+            for (auto* type : deviceManager.getAvailableDeviceTypes())
+                if (type->getTypeName() == typeName) found = true;
+            if (! found) continue;
+            deviceManager.setCurrentAudioDeviceType (typeName, true);
+            auto setup = deviceManager.getAudioDeviceSetup();
+            if (auto* type = deviceManager.getCurrentDeviceTypeObject())
+            {
+                type->scanForDevices();
+                const auto names = type->getDeviceNames (false);
+                if (names.isEmpty()) continue;
+                setup.outputDeviceName = names[juce::jmax (0, type->getDefaultDeviceIndex (false))];
+            }
+            setup.inputDeviceName = {};
+            setup.useDefaultOutputChannels = true;
+            if (deviceManager.setAudioDeviceSetup (setup, true).isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
+            {
+                fallbackNote = (wanted.isNotEmpty() ? "\"" + wanted + "\" couldn't be opened" : juce::String ("The audio device couldn't be opened"))
+                             + ", so the sound is playing through \"" + deviceManager.getCurrentAudioDevice()->getName() + "\".";
+                break;
+            }
+        }
+    }
     juce::ignoreUnused (err);
     deviceManager.addAudioCallback (this);
 }

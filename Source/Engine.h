@@ -54,6 +54,9 @@ public:
     std::atomic<int> numInputs { 0 };
     /** Message thread: opens inputs 1+2 on the current device (or the default input). Returns an error, empty on success. */
     juce::String enableMicInput();
+    /** Set by start() when the chosen device (e.g. the DDJ-1000 ASIO driver) couldn't be opened and the app fell back
+        to the computer's own sound output. Empty when the first choice worked. */
+    juce::String fallbackNote;
     std::atomic<int> colorType { 0 };        // fx::ColorType, FILTER by default
     std::atomic<int> xfCurve { 1 };          // 0 sharp cut, 1 smooth (constant power), 2 slow
 
