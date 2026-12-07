@@ -1,6 +1,7 @@
 #include <set>
 #include "Library.h"
 #include "Theme.h"
+#include "Quality.h"
 
 namespace
 {
@@ -117,6 +118,7 @@ void Library::rescan()
 void Library::scanThreadBody()
 {
     std::vector<TrackInfo> found;
+    std::set<juce::String> seen;   // overlapping music folders: list each file once
     for (auto& folder : folders)
     {
         for (const auto& entry : juce::RangedDirectoryIterator (folder, true, "*", juce::File::findFiles))
@@ -124,6 +126,8 @@ void Library::scanThreadBody()
             if (stopFlag.load()) { scanning.store (false); return; }
             const auto& f = entry.getFile();
             if (! isAudioFile (f)) continue;
+            if (f.getFullPathName().contains ("_Duplicates removed")) continue;   // set aside by the duplicate / import tools
+            if (! seen.insert (f.getFullPathName()).second) continue;
             found.push_back (infoFor (f));
             if (found.size() > 50000) break;
         }
@@ -145,11 +149,12 @@ juce::String TrackInfo::format() const
 {
     auto ext = file.getFileExtension().trimCharactersAtStart (".").toUpperCase();
     if (ext == "AIF") ext = "AIFF";
+    if (alac) ext = "ALAC";
     if (lossless() || kbps <= 0) return ext;
     return ext + " " + (vbr ? "~" : "") + juce::String (kbps);
 }
 
-bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr)
+bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr, double* seconds, int* sampleRate)
 {
     kbps = 0; vbr = false;
     juce::FileInputStream in (f);
@@ -191,6 +196,9 @@ bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr)
         const int side = v1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
         const int x = p + 4 + side;
         const int spf = v1 ? 1152 : 576;
+        if (sampleRate != nullptr) *sampleRate = sr;
+        auto setSecs = [&] (double s) { if (seconds != nullptr) *seconds = s; };
+        setSecs ((double) (fileSize - start - p) * 8.0 / (br * 1000.0));
         auto u32 = [&] (int q) { return q + 4 <= n ? ((juce::uint32) b[q] << 24) | ((juce::uint32) b[q + 1] << 16) | ((juce::uint32) b[q + 2] << 8) | b[q + 3] : 0u; };
         if (x + 16 <= n && (std::memcmp (b + x, "Xing", 4) == 0 || std::memcmp (b + x, "Info", 4) == 0))
         {
@@ -203,11 +211,13 @@ bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr)
             if (! isInfo && frames > 0)
             {
                 const double secs = (double) frames * spf / sr;
+                setSecs (secs);
                 const double audioBytes = bytes > 0 ? (double) bytes : (double) (fileSize - start - p);
                 kbps = (int) std::lround (audioBytes * 8.0 / secs / 1000.0);
                 vbr = true;
                 return kbps > 0;
             }
+            if (frames > 0) setSecs ((double) frames * spf / sr);
             kbps = br;
             return true;
         }
@@ -215,7 +225,7 @@ bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr)
         if (vb + 18 <= n && std::memcmp (b + vb, "VBRI", 4) == 0)
         {
             const auto bytes = u32 (vb + 10), frames = u32 (vb + 14);
-            if (frames > 0) { kbps = (int) std::lround (bytes * 8.0 / ((double) frames * spf / sr) / 1000.0); vbr = true; return kbps > 0; }
+            if (frames > 0) { setSecs ((double) frames * spf / sr); kbps = (int) std::lround (bytes * 8.0 / ((double) frames * spf / sr) / 1000.0); vbr = true; return kbps > 0; }
         }
         kbps = br;    // plain CBR
         return true;
@@ -234,7 +244,7 @@ TrackInfo Library::infoFor (const juce::File& f) const
         if (auto* o = v.getDynamicObject())
             if ((juce::int64) o->getProperty ("size") == t.size)
             {
-                if (o->hasProperty ("kbps")) { t.kbps = o->getProperty ("kbps"); t.vbr = o->getProperty ("vbr"); }
+                if (o->hasProperty ("kbps")) { t.kbps = o->getProperty ("kbps"); t.vbr = o->getProperty ("vbr"); t.alac = o->getProperty ("alac"); }
                 t.duration = o->getProperty ("dur");
             }
     }
@@ -253,9 +263,27 @@ TrackInfo Library::infoFor (const juce::File& f) const
             cache->setProperty (keyFor (f), juce::var (o.get()));
         }
     }
+    else if (f.hasFileExtension ("m4a;mp4;aac"))
+    {
+        // AAC: read from the file (once), like MP3
+        if (t.kbps == 0 && ! t.alac)
+        {
+            const auto q = quality::probe (f);
+            if (q.ok)
+            {
+                t.kbps = q.lossless ? 0 : q.kbps; t.vbr = q.vbr; t.alac = q.lossless;
+                const juce::ScopedLock sl (cacheLock);
+                auto cur = cache->getProperty (keyFor (f));
+                juce::DynamicObject::Ptr o = cur.getDynamicObject() != nullptr && (juce::int64) cur.getDynamicObject()->getProperty ("size") == t.size
+                                                 ? cur.getDynamicObject() : new juce::DynamicObject();
+                o->setProperty ("size", t.size); o->setProperty ("kbps", t.kbps); o->setProperty ("vbr", t.vbr); o->setProperty ("alac", t.alac);
+                cache->setProperty (keyFor (f), juce::var (o.get()));
+            }
+        }
+    }
     else if (! t.lossless() && t.duration > 1.0)
     {
-        // AAC / OGG / WMA: average from size and length
+        // OGG / WMA: average from size and length
         t.kbps = (int) std::lround (t.size * 8.0 / t.duration / 1000.0);
         t.vbr = true;
     }
@@ -983,4 +1011,54 @@ int Library::relocate (const juce::File& root)
     rescan();
     sendChangeMessage();
     return fixed;
+}
+
+// =====================================================================  import / duplicate tool helpers
+bool Library::hasCues (const juce::File& f) const
+{
+    const juce::ScopedLock sl (cacheLock);
+    auto* o = cache->getProperty (keyFor (f)).getDynamicObject();
+    if (o == nullptr) return false;
+    if (auto* m = o->getProperty ("mem").getArray(); m != nullptr && ! m->isEmpty()) return true;
+    if (auto* h = o->getProperty ("hot").getArray()) for (auto& x : *h) if ((double) x >= 0) return true;
+    return false;
+}
+
+bool Library::isAnalysed (const juce::File& f) const
+{
+    const juce::ScopedLock sl (cacheLock);
+    auto* o = cache->getProperty (keyFor (f)).getDynamicObject();
+    return o != nullptr && o->hasProperty ("bpm");
+}
+
+int Library::playlistUses (const juce::File& f) const
+{
+    int n = 0;
+    for (auto& pl : playlists) for (auto& x : pl.files) if (x == f) { ++n; break; }
+    return n;
+}
+
+void Library::relink (const juce::File& from, const juce::File& to, bool moveAnalysis)
+{
+    for (auto& pl : playlists)
+    {
+        std::vector<juce::File> out;
+        for (auto x : pl.files)
+        {
+            if (x == from) x = to;
+            if (std::find (out.begin(), out.end(), x) == out.end()) out.push_back (x);   // a playlist that had both copies
+        }
+        pl.files = std::move (out);
+    }
+    for (auto& h : history) if (h.file == from) h.file = to;
+    {
+        const juce::ScopedLock sl (cacheLock);
+        auto old = cache->getProperty (keyFor (from));
+        if (moveAnalysis && ! old.isVoid() && ! hasCues (to))
+        {
+            if (auto* o = old.getDynamicObject()) o->setProperty ("size", to.getSize());
+            cache->setProperty (keyFor (to), old);
+        }
+        cache->removeProperty (keyFor (from));
+    }
 }

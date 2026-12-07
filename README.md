@@ -103,6 +103,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.
 - Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
 
+**Library clean-up (TOOLS in the browser)**
+- **+ Import music (high quality only)** — pick a folder; only MP3 320, AAC 256+, FLAC, WAV, AIFF and ALAC (hi-res included) are copied in, and anything you already have is skipped. You see the full list (IMPORT / BETTER / HAVE IT / NOT HI-Q) before anything is copied. Optionally swaps a better version in for a worse copy you already have, keeping its cues and playlists.
+- **+ Remove duplicate files** — finds identical files (and optionally the same song in a worse format), keeps the copy with cues/playlists/best quality, and shows what goes before you confirm. Removed files go to the Recycle Bin, or to a `_Duplicates removed` folder on drives without one.
+- The **TYPE** column shows format and bitrate (MP3 320, FLAC, WAV, ALAC...).
+
 ## Setting up the DDJ-1000
 
 1. Install Pioneer's **DDJ-1000 driver** (from pioneerdj.com).

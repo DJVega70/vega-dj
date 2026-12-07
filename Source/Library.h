@@ -18,8 +18,9 @@ struct TrackInfo
     juce::int64 size = 0;
     int kbps = 0;        // 0 = lossless or unknown
     bool vbr = false;    // variable bitrate (kbps is the average)
+    bool alac = false;   // Apple Lossless inside an .m4a
 
-    bool lossless() const { return file.hasFileExtension ("wav;aif;aiff;flac;alac"); }
+    bool lossless() const { return alac || file.hasFileExtension ("wav;aif;aiff;flac;alac"); }
     /** "MP3 320", "MP3 ~245" (VBR), "FLAC", "M4A 256" ... */
     juce::String format() const;
     /** For sorting: lossless first, then by bitrate. */
@@ -27,7 +28,7 @@ struct TrackInfo
 };
 
 /** MP3 bitrate from the first frame header (and its Xing / Info / VBRI header for VBR files). Reads only the start of the file. */
-bool probeMp3Bitrate (const juce::File&, int& kbps, bool& vbr);
+bool probeMp3Bitrate (const juce::File&, int& kbps, bool& vbr, double* seconds = nullptr, int* sampleRate = nullptr);
 
 struct Playlist
 {
@@ -112,6 +113,14 @@ public:
     std::vector<TrackInfo> missingFiles() const;
     /** Looks for moved files (same file name, same size when known) under a folder and repoints playlists, cues and grids. */
     int relocate (const juce::File& searchRoot);
+
+    // ---- for the import / duplicate tools
+    bool hasCues (const juce::File&) const;          // hot or memory cues saved for this file
+    bool isAnalysed (const juce::File&) const;
+    int playlistUses (const juce::File&) const;      // how many playlists / crates hold it
+    /** A file was replaced by another (duplicate removed, better version swapped in): playlists and history follow it.
+        moveAnalysis: also carry grid + cues over (only for byte-identical files). Message thread. */
+    void relink (const juce::File& from, const juce::File& to, bool moveAnalysis);
 
     ArtworkCache artwork;
 

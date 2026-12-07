@@ -268,6 +268,8 @@ MainComponent::MainComponent()
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
     libraryView.onPrepareStems = [this] (const juce::Array<juce::File>& files) { for (auto& f : files) prepareStems (f, false); };
     libraryView.onExportUsb = [this] (int playlist) { exportUsb (playlist); };
+    libraryView.onImportMusic = [this] { openImportMusic(); };
+    libraryView.onRemoveDuplicates = [this] { openRemoveDuplicates(); };
     library.artwork.onLoaded = [this] { libraryView.repaintRows(); for (auto& d : deckViews) if (d != nullptr && d->isVisible()) d->repaint(); };
     miniMixer.stemsReady = [this] (int d) { auto t = engine.decks[(size_t) d]->track(); return t != nullptr && t->stems.load() != nullptr; };
     miniMixer.onPrepareStems = [this] (int d) { if (auto t = engine.decks[(size_t) d]->track()) { stemModelDeclined = false; prepareStems (t->file, true); } };

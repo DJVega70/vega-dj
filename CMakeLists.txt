@@ -92,7 +92,7 @@ target_sources(VegaDJ PRIVATE
     Source/LibraryView.cpp
     Source/MainComponent.cpp
     Source/Stems.cpp
-    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp Source/UsbExport.cpp
+    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp Source/UsbExport.cpp Source/Quality.cpp Source/LibraryTools.cpp Source/ToolsUI.cpp
     Source/MidiLearn.cpp)
 
 target_compile_definitions(VegaDJ PRIVATE
@@ -120,6 +120,7 @@ target_link_libraries(VegaDJ PRIVATE
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_dsp
+    juce::juce_cryptography
     juce::juce_gui_extra
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
@@ -183,10 +184,10 @@ endif()
 option(VEGA_TESTS "Build the engine self-test" OFF)
 if (VEGA_TESTS)
     juce_add_console_app(VegaDJTest PRODUCT_NAME "VegaDJTest")
-    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Library.cpp Source/UsbExport.cpp Source/Stems.cpp Source/StemSeparator.cpp)
+    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Library.cpp Source/UsbExport.cpp Source/Quality.cpp Source/LibraryTools.cpp Source/Stems.cpp Source/StemSeparator.cpp)
     target_compile_definitions(VegaDJTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
     target_link_libraries(VegaDJTest PRIVATE rubberband_single vega_link vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
-                          juce::juce_dsp juce::juce_audio_processors juce::juce_recommended_config_flags)
+                          juce::juce_dsp juce::juce_audio_processors juce::juce_cryptography juce::juce_recommended_config_flags)
     add_dependencies(VegaDJTest VegaTestGain_VST3)
     target_compile_definitions(VegaDJTest PRIVATE VEGA_TEST_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:VegaTestGain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 endif()

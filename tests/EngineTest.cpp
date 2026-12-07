@@ -8,6 +8,8 @@
 #include "../Source/LinkSync.h"
 #include "../Source/Library.h"
 #include "../Source/UsbExport.h"
+#include "../Source/LibraryTools.h"
+#include "../Source/Quality.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -511,10 +513,10 @@ int main (int argc, char** argv)
         // real encoder output, when a folder of test MP3s is given
         const auto real = juce::SystemStats::getEnvironmentVariable ("VEGA_MP3_DIR", {});
         if (real.isNotEmpty())
-            for (const auto& e : juce::RangedDirectoryIterator (juce::File (real), false, "*.mp3"))
+            for (const auto& e : juce::RangedDirectoryIterator (juce::File (real), true, "*", juce::File::findFiles))
             {
-                probeMp3Bitrate (e.getFile(), kb, vb);
-                std::cout << "        " << e.getFile().getFileName() << "  ->  " << kb << " kbps" << (vb ? " (VBR)" : "") << std::endl;
+                const auto q = quality::probe (e.getFile());
+                std::cout << "        " << e.getFile().getFileName() << "  ->  " << (q.ok ? q.label() : "unreadable " + q.codec) << "  " << juce::String (q.seconds, 1) << " s" << std::endl;
             }
     }
 
@@ -784,6 +786,102 @@ int main (int argc, char** argv)
            #else
             std::cout << "  skip  USB export (helper not built)" << std::endl;
            #endif
+        }
+
+        // ---- TOOLS: import (high quality only) + remove duplicates
+        {
+            std::cout << "Import + duplicate tools" << std::endl;
+            auto mp3 = [] (const juce::File& f, int brIndex, double secs, int seed)
+            {
+                static const int br[16] { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };
+                const int len = 144 * br[brIndex] * 1000 / 44100, frames = (int) (secs * 44100 / 1152);
+                juce::MemoryOutputStream o;
+                juce::Random rng (seed);
+                for (int fr = 0; fr < frames; ++fr)
+                {
+                    juce::MemoryBlock m ((size_t) len, true);
+                    auto* b = static_cast<uint8_t*> (m.getData());
+                    b[0] = 0xFF; b[1] = 0xFB; b[2] = (uint8_t) (brIndex << 4); b[3] = 0x64;
+                    for (int i = 40; i < len; ++i) b[i] = (uint8_t) rng.nextInt (256);
+                    o.write (m.getData(), m.getSize());
+                }
+                f.getParentDirectory().createDirectory();
+                f.replaceWithData (o.getData(), o.getDataSize());
+            };
+            auto pcmFile = [] (const juce::File& f, juce::AudioFormat& fmt, double sr, int bits, double secs, int seed)
+            {
+                f.getParentDirectory().createDirectory(); f.deleteFile();
+                juce::AudioBuffer<float> b (2, (int) (sr * secs));
+                juce::Random rng (seed);
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, rng.nextFloat() * 0.5f - 0.25f);
+                std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+                std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (os.get(), sr, 2, bits, {}, 0));
+                os.release();
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            };
+            juce::WavAudioFormat wav; juce::FlacAudioFormat flac; juce::AiffAudioFormat aiff;
+            auto L = home.getChildFile ("Lib"), In = home.getChildFile ("Incoming");
+            for (auto d : { L.getChildFile ("House"), L.getChildFile ("Downloads"), L.getChildFile ("Mp3"), In.getChildFile ("Pack"), In.getChildFile ("Other") }) d.createDirectory();
+            mp3 (L.getChildFile ("House/DJ A - Good.mp3"), 14, 3.0, 1);
+            mp3 (L.getChildFile ("House/DJ L - Upgrade Me.mp3"), 14, 4.0, 2);
+            pcmFile (L.getChildFile ("House/DJ M - Have Flac.flac"), flac, 44100, 16, 5.0, 3);
+            L.getChildFile ("House/DJ A - Good.mp3").copyFileTo (In.getChildFile ("Pack/DJ A - Good.mp3"));        // identical
+            mp3 (In.getChildFile ("Pack/DJ B - Low.mp3"), 9, 3.0, 4);                                             // 128 kbps
+            pcmFile (In.getChildFile ("Pack/DJ E - Hires.flac"), flac, 96000, 24, 2.0, 5);                       // hi-res
+            In.getChildFile ("Pack/DJ E - Hires.flac").copyFileTo (In.getChildFile ("Other/DJ E - Hires.flac"));  // twice in the import
+            pcmFile (In.getChildFile ("Pack/DJ F - Studio.wav"), wav, 48000, 24, 2.0, 6);
+            pcmFile (In.getChildFile ("Pack/DJ K - Cd.aiff"), aiff, 44100, 16, 2.0, 7);
+            pcmFile (In.getChildFile ("Pack/DJ L - Upgrade Me.flac"), flac, 44100, 16, 4.0, 8);                  // better than my MP3
+            mp3 (In.getChildFile ("Pack/DJ M - Have Flac.mp3"), 14, 5.0, 9);                                     // worse than my FLAC
+            In.getChildFile ("Pack/DJ J - Ogg.ogg").replaceWithText ("not really");
+            const auto q = quality::probe (In.getChildFile ("Pack/DJ E - Hires.flac"));
+            check (q.ok && q.lossless && q.bits == 24 && q.sampleRate == 96000 && q.hiRes() && q.label() == "FLAC 24/96 hi-res", "quality: " + q.label());
+            const auto q2 = quality::probe (In.getChildFile ("Pack/DJ B - Low.mp3"));
+            check (q2.ok && q2.kbps == 128 && std::abs (q2.seconds - 3.0) < 0.1, "quality: " + q2.label() + " " + juce::String (q2.seconds, 2) + " s");
+
+            Library tl;
+            tl.folders = { L };
+            std::vector<TrackInfo> have;
+            for (const auto& e : juce::RangedDirectoryIterator (L, true, "*", juce::File::findFiles)) if (Library::isAudioFile (e.getFile())) have.push_back (tl.infoFor (e.getFile()));
+            auto dest = L.getChildFile ("New");
+            auto plan = tools::planImport (tl, have, In, dest, false, false, 320, 256, {});
+            auto res = [&] (const juce::String& name) { for (auto& it : plan.items) if (it.source.getFullPathName().endsWith (name)) return (int) it.result; return -1; };
+            using IR = tools::ImportItem;
+            for (auto& it : plan.items) std::cout << "        " << (int) it.result << "  " << it.q.label() << "  " << it.source.getFileName() << "  " << it.why << std::endl;
+            check (res ("Pack/DJ A - Good.mp3") == IR::duplicate, "import: identical file refused");
+            check (res ("DJ B - Low.mp3") == IR::rejected && res ("DJ J - Ogg.ogg") == IR::rejected, "import: 128 kbps MP3 and OGG refused");
+            check (res ("DJ F - Studio.wav") == IR::import && res ("DJ K - Cd.aiff") == IR::import, "import: WAV 24/48 + AIFF in");
+            check (plan.count (IR::import) == 3 && (res ("Pack/DJ E - Hires.flac") == IR::duplicate) != (res ("Other/DJ E - Hires.flac") == IR::duplicate),
+                   "import: hi-res FLAC in once, its second copy refused");
+            check (res ("DJ L - Upgrade Me.flac") == IR::better, "import: better version of my MP3 flagged, not imported");
+            check (res ("DJ M - Have Flac.mp3") == IR::duplicate, "import: MP3 of a song I have in FLAC refused");
+            // with upgrade: swap it in, playlists follow
+            tl.playlists.push_back ({ "Sat", false, { L.getChildFile ("House/DJ L - Upgrade Me.mp3") } });
+            plan = tools::planImport (tl, have, In, dest, false, true, 320, 256, {});
+            auto done = tools::runImport (plan, {});
+            for (auto& r : done.relinks) tl.relink (r.from, r.to, r.moveAnalysis);
+            check (done.imported == 3 && done.upgraded == 1 && done.errors.isEmpty(), "import ran: " + juce::String (done.imported) + " in, " + juce::String (done.upgraded) + " upgraded");
+            check (dest.getChildFile ("Pack/DJ E - Hires.flac").existsAsFile() && ! L.getChildFile ("House/DJ L - Upgrade Me.mp3").existsAsFile()
+                   && tl.playlists.back().files[0] == dest.getChildFile ("Pack/DJ L - Upgrade Me.flac"), "files copied, old MP3 set aside, playlist points at the FLAC");
+            check (In.getChildFile ("Pack/DJ E - Hires.flac").existsAsFile(), "source left alone");
+
+            // duplicates: an identical copy (the one in my playlist must stay) + same song MP3/FLAC
+            L.getChildFile ("House/DJ A - Good.mp3").copyFileTo (L.getChildFile ("Downloads/DJ A - Good (1).mp3"));
+            mp3 (L.getChildFile ("Mp3/DJ M - Have Flac.mp3"), 14, 5.0, 10);
+            tl.playlists.push_back ({ "Fri", false, { L.getChildFile ("Downloads/DJ A - Good (1).mp3") } });
+            have.clear();
+            for (const auto& e : juce::RangedDirectoryIterator (L, true, "*", juce::File::findFiles))
+                if (Library::isAudioFile (e.getFile()) && ! e.getFile().getFullPathName().contains ("_Duplicates")) have.push_back (tl.infoFor (e.getFile()));
+            auto groups = tools::planDuplicates (tl, have, false, {});
+            check (groups.size() == 1 && groups[0].identical && groups[0].keep == L.getChildFile ("Downloads/DJ A - Good (1).mp3"), "duplicates: keeps the copy in my playlist");
+            auto groups2 = tools::planDuplicates (tl, have, true, {});
+            bool flacKept = false;
+            for (auto& g : groups2) if (! g.identical && g.keep.hasFileExtension ("flac") && g.remove.size() == 1 && g.remove[0].hasFileExtension ("mp3")) flacKept = true;
+            check (groups2.size() == 2 && flacKept, "same song: FLAC kept over the MP3");
+            auto rr = tools::removeDuplicates (groups2, {});
+            for (auto& r : rr.relinks) tl.relink (r.from, r.to, r.moveAnalysis);
+            check (rr.removed == 2 && ! L.getChildFile ("House/DJ A - Good.mp3").existsAsFile() && L.getChildFile ("Downloads/DJ A - Good (1).mp3").existsAsFile()
+                   && ! L.getChildFile ("Mp3/DJ M - Have Flac.mp3").existsAsFile(), "duplicates removed (" + juce::String (rr.removed) + ")");
         }
         setenv ("HOME", oldHome.toRawUTF8(), 1);
     }

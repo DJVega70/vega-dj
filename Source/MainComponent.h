@@ -7,6 +7,7 @@
 #include "Automix.h"
 #include "MidiLearn.h"
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "LibraryTools.h"
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
 {
@@ -28,6 +29,12 @@ private:
     void openMidiLearn();
     void openVstRack();
     void exportUsb (int playlist);
+    // TOOLS > Import music / Remove duplicate files (ToolsUI.cpp)
+    void openImportMusic();
+    void showImportPlan (std::shared_ptr<tools::ImportPlan>);
+    void runImportPlan (std::shared_ptr<tools::ImportPlan>);
+    void openRemoveDuplicates();
+    void runRemoveDuplicates (std::shared_ptr<std::vector<tools::DupGroup>>);
     void scanPlugins (std::function<void()> then, bool retrySkipped = false);
     void openPluginEditor (int unit);
     juce::File pluginListFile();
