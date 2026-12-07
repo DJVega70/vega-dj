@@ -7,6 +7,7 @@
 // =====================================================================
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "BinaryData.h"
 
 namespace Theme
 {
@@ -382,8 +383,22 @@ namespace paint
 class VegaLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
+    /** Inter for all UI text (regular + semibold for "bold"); monospaced fonts are left alone. */
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font& f) override
+    {
+        const auto name = f.getTypefaceName();
+        if (name == juce::Font::getDefaultSansSerifFontName() || name == "Inter")
+        {
+            const bool bold = f.isBold() || f.getTypefaceStyle().containsIgnoreCase ("bold");
+            if (auto& tf = bold ? interBold : interRegular) return tf;
+        }
+        return juce::LookAndFeel_V4::getTypefaceForFont (f);
+    }
+
     VegaLookAndFeel()
     {
+        interRegular = juce::Typeface::createSystemTypefaceFor (BinaryData::InterRegular_otf, BinaryData::InterRegular_otfSize);
+        interBold    = juce::Typeface::createSystemTypefaceFor (BinaryData::InterSemiBold_otf, BinaryData::InterSemiBold_otfSize);
         using namespace Theme;
         setColour (juce::ResizableWindow::backgroundColourId, bg);
         setColour (juce::DocumentWindow::backgroundColourId, bg);
@@ -456,4 +471,7 @@ public:
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return Theme::ui (juce::jmin (12.0f, h * 0.5f), true); }
     juce::Font getComboBoxFont (juce::ComboBox&) override { return Theme::ui (12.0f); }
     juce::Font getPopupMenuFont() override { return Theme::ui (13.0f); }
+
+private:
+    juce::Typeface::Ptr interRegular, interBold;
 };

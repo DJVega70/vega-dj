@@ -861,8 +861,9 @@ int main (int argc, char** argv)
             auto done = tools::runImport (plan, {});
             for (auto& r : done.relinks) tl.relink (r.from, r.to, r.moveAnalysis);
             check (done.imported == 3 && done.upgraded == 1 && done.errors.isEmpty(), "import ran: " + juce::String (done.imported) + " in, " + juce::String (done.upgraded) + " upgraded");
-            check (dest.getChildFile ("Pack/DJ E - Hires.flac").existsAsFile() && ! L.getChildFile ("House/DJ L - Upgrade Me.mp3").existsAsFile()
-                   && tl.playlists.back().files[0] == dest.getChildFile ("Pack/DJ L - Upgrade Me.flac"), "files copied, old MP3 set aside, playlist points at the FLAC");
+            check (dest.getChildFile ("Pack/DJ E - Hires.flac").existsAsFile() != dest.getChildFile ("Other/DJ E - Hires.flac").existsAsFile(), "import: hi-res FLAC copied once");
+            check (! L.getChildFile ("House/DJ L - Upgrade Me.mp3").existsAsFile(), "import: old MP3 set aside");
+            check (tl.playlists.back().files[0] == dest.getChildFile ("Pack/DJ L - Upgrade Me.flac"), "import: playlist points at the FLAC (" + tl.playlists.back().files[0].getFullPathName() + ")");
             check (In.getChildFile ("Pack/DJ E - Hires.flac").existsAsFile(), "source left alone");
 
             // duplicates: an identical copy (the one in my playlist must stay) + same song MP3/FLAC

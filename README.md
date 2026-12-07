@@ -140,5 +140,7 @@ Add `-DJUCE_DIR=C:/path/to/JUCE` to use your own JUCE 8 checkout. For ASIO, add 
 
 ## Notes
 
+- The UI font is Inter (by Rasmus Andersson, SIL Open Font License), embedded in the app so it looks the same on every PC.
+
 - The pad colour numbers sent to the DDJ-1000 follow Pioneer's colour order but haven't been checked on a unit. You can adjust them in `Source/Ddj1000.cpp` (`pioneerColour`).
 - Licence: GPL v3 (it uses JUCE and the Rubber Band Library). See THIRD_PARTY.md.

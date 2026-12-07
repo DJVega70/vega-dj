@@ -55,7 +55,7 @@ namespace
             if (size == 1) { if (in.read (h + 8, 8) != 8) break; size = ((juce::int64) be32 (h + 8) << 32) | be32 (h + 12); hdr = 16; }
             else if (size == 0) size = len - at;
             if (size < hdr) break;
-            if (std::memcmp (h + 4, "moov", 4) == 0 && size < 64 * 1024 * 1024) in.readIntoMemoryBlock (moov, (ssize_t) (size - hdr));
+            if (std::memcmp (h + 4, "moov", 4) == 0 && size < 64 * 1024 * 1024) in.readIntoMemoryBlock (moov, (juce::pointer_sized_int) (size - hdr));
             else if (std::memcmp (h + 4, "mdat", 4) == 0) mdat += size - hdr;
             in.setPosition (at + size);
         }
