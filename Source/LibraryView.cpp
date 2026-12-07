@@ -252,6 +252,7 @@ void LibraryView::buildSources()
     sourceItems.push_back ({ SourceType::missing, 0, "Missing files" });
     sourceItems.push_back ({ SourceType::importMusic, 0, "+ Import music (high quality only)" });
     sourceItems.push_back ({ SourceType::removeDups, 0, "+ Remove duplicate files" });
+    sourceItems.push_back ({ SourceType::cueSheet, 0, "+ Make CD cue sheet from a WAV" });
     sourceItems.push_back ({ SourceType::importRb, 0, "+ Import rekordbox library" });
     sourceItems.push_back ({ SourceType::exportUsb, 0, "+ Export to USB for CDJs" });
     if (current.type == SourceType::playlist && current.index >= (int) library.playlists.size()) current = { SourceType::all, 0, {} };
@@ -593,7 +594,7 @@ void LibraryView::paintSource (int row, juce::Graphics& g, int w, int h, bool)
             g.setColour (Theme::textFaint); g.setFont (Theme::ui (9.5f, true));
             g.drawText (s.label, 8, 0, w - 10, h, juce::Justification::bottomLeft);
             return;
-        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb: case SourceType::exportUsb: case SourceType::importMusic: case SourceType::removeDups:
+        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb: case SourceType::exportUsb: case SourceType::importMusic: case SourceType::removeDups: case SourceType::cueSheet:
             g.setColour (Theme::accent); g.setFont (Theme::ui (11.5f));
             g.drawText (s.label, 14, 0, w - 16, h, juce::Justification::centredLeft);
             return;
@@ -659,6 +660,9 @@ void LibraryView::sourceClicked (int row, const juce::MouseEvent& e)
             return;
         case SourceType::removeDups:
             if (onRemoveDuplicates) onRemoveDuplicates();
+            return;
+        case SourceType::cueSheet:
+            if (onCueSheet) onCueSheet();
             return;
         case SourceType::importRb:
             chooser = std::make_unique<juce::FileChooser> ("rekordbox collection (File > Export Collection in xml format)",

@@ -98,6 +98,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 
 **Recording**
 - The master output is recorded to a 24-bit WAV in `Documents\Vega Productions DJ Recordings`.
+- **Track markers:** while you record, the app follows the deck you can hear the most. When a new song has been the loudest for 4 seconds it gets a marker named "Artist - Title". When you stop:
+  - the markers are written into the WAV itself (FL Studio / Edison, Audition, Reaper show them, with names),
+  - `<recording>.cue` - a CD cue sheet: burn it (ImgBurn, CDBurnerXP...) for one continuous CD with track numbers and CD-Text song names,
+  - `<recording> Tracklist.txt` - timestamps for SoundCloud / Mixcloud / YouTube.
+- **TOOLS > + Make CD cue sheet from a WAV:** after editing in FL Studio (time markers in the Playlist at each song, exported as WAV), this reads the markers from the exported WAV and writes a fresh .cue + tracklist for it.
 
 **Controller feedback**
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.

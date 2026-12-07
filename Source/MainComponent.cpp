@@ -280,6 +280,7 @@ MainComponent::MainComponent()
     libraryView.onExportUsb = [this] (int playlist) { exportUsb (playlist); };
     libraryView.onImportMusic = [this] { openImportMusic(); };
     libraryView.onRemoveDuplicates = [this] { openRemoveDuplicates(); };
+    libraryView.onCueSheet = [this] { openCueSheetTool(); };
     library.artwork.onLoaded = [this] { libraryView.repaintRows(); for (auto& d : deckViews) if (d != nullptr && d->isVisible()) d->repaint(); };
     miniMixer.stemsReady = [this] (int d) { auto t = engine.decks[(size_t) d]->track(); return t != nullptr && t->stems.load() != nullptr; };
     miniMixer.onPrepareStems = [this] (int d) { if (auto t = engine.decks[(size_t) d]->track()) { stemModelDeclined = false; prepareStems (t->file, true); } };
@@ -374,6 +375,12 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    if (engine.isRecording())   // quitting mid-recording: still save the markers
+    {
+        const auto f = engine.recordingFile;
+        engine.stopRecording();
+        if (! mixLog.markers.empty()) mixmarkers::writeAll (f, mixLog.markers, f.getFileNameWithoutExtension(), true);
+    }
     if (auto x = vstRack.saveState()) props.getUserSettings()->setValue ("vstRack", x.get());
     for (auto& w : editorWindows) w.reset();
     rackWindow.reset();
@@ -734,10 +741,51 @@ void MainComponent::loadToDeck (int d, const juce::File& f, bool fromController)
 
 void MainComponent::toggleRecording()
 {
-    if (engine.isRecording()) { engine.stopRecording(); return; }
+    if (engine.isRecording()) { finishRecording(); return; }
     auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Vega Productions DJ Recordings");
     auto f = dir.getChildFile ("Vega DJ Set " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S") + ".wav");
+    mixLog.start();
     engine.startRecording (f);
+}
+
+void MainComponent::finishRecording()
+{
+    const auto f = engine.recordingFile;
+    engine.stopRecording();     // closes the WAV
+    auto markers = mixLog.markers;
+    if (markers.empty() || ! f.existsAsFile()) return;
+    const bool ok = mixmarkers::writeAll (f, markers, f.getFileNameWithoutExtension(), true);
+    const int n = (int) markers.size();
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Recording saved",
+        f.getFileName() + "\n\n" + juce::String (n) + (n == 1 ? " track marker" : " track markers")
+        + (ok ? " written into the WAV, plus:\n  " : " (some files couldn't be written), plus:\n  ")
+        + f.withFileExtension ("cue").getFileName() + "  (burn a continuous CD with track numbers + names)\n  "
+        + f.getFileNameWithoutExtension() + " Tracklist.txt\n\nFolder: " + f.getParentDirectory().getFullPathName());
+}
+
+void MainComponent::openCueSheetTool()
+{
+    cueChooser = std::make_unique<juce::FileChooser> ("WAV with markers (e.g. exported from FL Studio)",
+        juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Vega Productions DJ Recordings"), "*.wav");
+    cueChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+    {
+        const auto f = fc.getResult();
+        if (! f.existsAsFile()) return;
+        double sr = 0;
+        auto markers = mixmarkers::readFromWav (f, sr);
+        if (markers.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No markers in this WAV",
+                f.getFileName() + " has no markers.\n\nIn FL Studio: add a time marker in the Playlist at the start of each song "
+                "(name it \"Artist - Title\"), then export the WAV - FL writes the markers into it.");
+            return;
+        }
+        const bool ok = mixmarkers::writeAll (f, markers, f.getFileNameWithoutExtension(), false);
+        juce::String list = mixmarkers::tracklist (markers);
+        juce::AlertWindow::showMessageBoxAsync (ok ? juce::MessageBoxIconType::InfoIcon : juce::MessageBoxIconType::WarningIcon,
+            ok ? "CD cue sheet made" : "Couldn't write the cue sheet",
+            f.withFileExtension ("cue").getFileName() + "\n\n" + list.substring (0, 1500));
+    });
 }
 
 juce::File MainComponent::pluginListFile()
@@ -1103,6 +1151,24 @@ void MainComponent::openSettings()
 void MainComponent::timerCallback()
 {
     engine.releaseRetired();
+    // track markers for the recording: follow the deck you can hear the most
+    if (engine.isRecording() && ++markerTick % 3 == 0)
+    {
+        int loud = -1; float best = 0.03f;   // about -30 dB
+        for (int d = 0; d < 4; ++d)
+        {
+            const auto& dk = *engine.decks[(size_t) d];
+            const float pk = engine.channels[(size_t) d].peak.load();
+            if (dk.playing.load() && dk.track() != nullptr && pk > best) { best = pk; loud = d; }
+        }
+        if (loud >= 0)
+        {
+            auto t = engine.decks[(size_t) loud]->track();
+            mixLog.update (engine.recordingSeconds(), t->file.getFullPathName(), t->artist,
+                           t->title.isNotEmpty() ? t->title : t->file.getFileNameWithoutExtension());
+        }
+        else mixLog.update (engine.recordingSeconds(), {}, {}, {});
+    }
     vstRack.releaseRetired();
     {
         const int peers = engine.link.isEnabled() ? engine.link.peers() : 0;

@@ -10,6 +10,7 @@
 #include "../Source/UsbExport.h"
 #include "../Source/LibraryTools.h"
 #include "../Source/Quality.h"
+#include "../Source/MixMarkers.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -1102,6 +1103,55 @@ int main (int argc, char** argv)
         }
         dir.deleteRecursively();
         src.deleteFile();
+    }
+
+    std::cout << "Mix markers" << std::endl;
+    {
+        // the live log: a new track only counts after it has been the loudest for 4 s
+        mixmarkers::Log log;
+        log.start();
+        for (double t = 0; t < 60; t += 0.1)
+        {
+            const bool second = t >= 30 && ! (t >= 31 && t < 31.5);          // short blend wobble near the change
+            const bool blip = t >= 12 && t < 13;                               // a 1 s cut-over that shouldn't count
+            if (blip) log.update (t, "C", "DJ C", "Blip");
+            else if (t > 50) log.update (t, {}, {}, {});                        // silence at the end
+            else if (second) log.update (t, "B", "DJ B", "Second \"Song\"");
+            else log.update (t, "A", "DJ A", "First");
+        }
+        check (log.markers.size() == 2 && log.markers[0].seconds == 0.0 && std::abs (log.markers[1].seconds - 31.5) < 0.11,
+               "mix markers: 2 tracks, change at 31.5 s (" + juce::String ((int) log.markers.size()) + ")");
+
+        // into a WAV and back
+        auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vega_markers_test.wav");
+        wav.deleteFile();
+        {
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::OutputStream> os (wav.createOutputStream().release());
+            std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (os.get(), 48000.0, 2, 24, {}, 0));
+            os.release();
+            juce::AudioBuffer<float> b (2, 48000 * 40);
+            b.clear();
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        auto ms = log.markers;
+        bool ok = mixmarkers::embedInWav (wav, ms) && mixmarkers::embedInWav (wav, ms);   // twice: replaces, doesn't stack
+        double sr = 0;
+        auto back = mixmarkers::readFromWav (wav, sr);
+        ok = ok && back.size() == 2 && sr == 48000.0 && back[1].artist == "DJ B" && back[1].title == "Second \"Song\"" && std::abs (back[1].seconds - 31.5) < 0.001;
+        check (ok, "mix markers: written into the WAV and read back (cue + labl)");
+        {
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::AudioFormatReader> r (fmt.createReaderFor (new juce::FileInputStream (wav), true));
+            check (r != nullptr && r->lengthInSamples == 48000 * 40 && wav.getSize() < 48000 * 40 * 6 + 400, "mix markers: WAV still plays, audio length unchanged");
+        }
+        const auto cue = mixmarkers::cueSheet (wav, back, "My Mix", "Various Artists");
+        check (cue.contains ("TRACK 02 AUDIO") && cue.contains ("INDEX 01 00:31:38") && cue.contains ("TITLE \"Second 'Song'\"")
+               && cue.contains ("PERFORMER \"DJ B\"") && cue.contains ("FILE \"vega_markers_test.wav\" WAVE"), "mix markers: CD cue sheet");
+        check (mixmarkers::tracklist (back).contains ("02. 00:31  DJ B - Second"), "mix markers: tracklist");
+        check (mixmarkers::parseName ("07 - Artist - Title (Mix)", 0).artist == "Artist" && mixmarkers::parseName ("Just A Name", 0).title == "Just A Name",
+               "mix markers: names from FL markers");
+        if (std::getenv ("VEGA_KEEP_MARKER_WAV") == nullptr) wav.deleteFile();
     }
 
     std::cout << "Effects" << std::endl;

@@ -9,6 +9,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "LibraryTools.h"
 #include "ControllerSkin.h"
+#include "MixMarkers.h"
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
 {
@@ -41,6 +42,11 @@ private:
     juce::File pluginListFile();
     void appAction (const juce::String&, float);
     void toggleRecording();
+    void finishRecording();
+    void openCueSheetTool();
+    mixmarkers::Log mixLog;
+    int markerTick = 0;
+    std::unique_ptr<juce::FileChooser> cueChooser;
     void saveCues (int deck);
 
     VegaLookAndFeel lnf;
