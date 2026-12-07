@@ -103,6 +103,14 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.
 - Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
 
+**CONTROLLER skin (top bar: CONTROLLER)**
+- The whole 4-channel performance controller on screen, every control usable with the mouse: click buttons and pads, drag knobs up/down (hold Shift for fine moves, double-click to reset), drag faders, scroll the mouse wheel over any knob or fader.
+- **Jog wheels:** drag around the platter to scratch (VINYL) or move the cue point when paused; drag the outer ring to nudge; SHIFT + jog searches. JOG FEEL sets the speed.
+- **SHIFT:** click it (or hold the keyboard Shift, or right-click a control) for each button's second function: PAD MODE row 2 (KEYBOARD / PAD FX2 / BEAT LOOP / KEY SHIFT), MASTER, TEMPO RANGE, MASTER TEMPO, SET 1.1, VINYL, memory store / delete, loop halve / double, RELEASE FX.
+- **Mixer:** TRIM, 3-band EQ, COLOR, CUE, PART ISO (HI / MID / LOW become vocal / inst / drums), channel faders, crossfader assign, input select, SOUND COLOR FX (SPACE, D-ECHO, CRUSH, PITCH, NOISE, FILTER), FX PART SELECT ring, BEAT FX (type, beat, channel, level, ON), sampler, headphones MIX + LEVEL, MASTER and BOOTH level (booth = outputs 5/6 on interfaces that have them).
+- **MIC 1 / MIC 2:** switch to ON or TALKOVER to open the audio interface's inputs 1 + 2 (TALKOVER dips the music while you speak).
+- BROWSE knob: turn (drag / wheel) to move through the library, click to load to that side. DECK SELECT switches a side between decks 1/3 or 2/4. Drop a file on either side to load it.
+
 **Library clean-up (TOOLS in the browser)**
 - **+ Import music (high quality only)** — pick a folder; only MP3 320, AAC 256+, FLAC, WAV, AIFF and ALAC (hi-res included) are copied in, and anything you already have is skipped. You see the full list (IMPORT / BETTER / HAVE IT / NOT HI-Q) before anything is copied. Optionally swaps a better version in for a worse copy you already have, keeping its cues and playlists.
 - **+ Remove duplicate files** — finds identical files (and optionally the same song in a worse format), keeps the copy with cues/playlists/best quality, and shows what goes before you confirm. Removed files go to the Recycle Bin, or to a `_Duplicates removed` folder on drives without one.

@@ -264,6 +264,16 @@ MainComponent::MainComponent()
     addAndMakeVisible (miniMixer);
     addAndMakeVisible (libraryView);
     addAndMakeVisible (samplerView);
+    addChildComponent (skin);
+    skin.onBrowse = [this] (int delta) { libraryView.browse (delta); };
+    skin.onLoad = [this] (int d) { auto f = libraryView.selectedFile(); if (f.existsAsFile()) loadToDeck (d, f, false); };
+    skin.onLoadFile = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
+    skin.onBack = [this] { libraryView.back(); };
+    skin.onView = [this] { if (detached && browserWindow) browserWindow->toFront (true); else { bigLibrary = ! bigLibrary; resized(); } };
+    skin.onLink = [this] { appAction ("app.link", 1.0f); };
+    skin.linkOn = [this] { return engine.link.isEnabled(); };
+    skin.jogFeel = (float) p->getDoubleValue ("skinJogFeel", 0.5);
+    skin.onChanged = [this] { props.getUserSettings()->setValue ("skinJogFeel", skin.jogFeel); };
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
     libraryView.onPrepareStems = [this] (const juce::Array<juce::File>& files) { for (auto& f : files) prepareStems (f, false); };
@@ -334,7 +344,10 @@ MainComponent::MainComponent()
     linkKey.onDown = [this] { appAction ("app.link", 1.0f); };
     vstKey.isOn = [this] { return vstRack.anyOn(); };
     vstKey.onDown = [this] { openVstRack(); };
-    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey, &fusionKey, &fxStemKey, &linkKey, &vstKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
+    skinKey.isOn = [this] { return skinMode; };
+    skinKey.onDown = [this] { skinMode = ! skinMode; props.getUserSettings()->setValue ("skinController", skinMode); if (skinMode) bigLibrary = false; resized(); };
+    skinMode = p->getBoolValue ("skinController", false);
+    for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey, &fusionKey, &fxStemKey, &linkKey, &vstKey, &skinKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
     engine.phraseSync.store (p->getBoolValue ("phraseSync", false));
@@ -1144,7 +1157,8 @@ void MainComponent::resized()
         rec.setBounds (t.removeFromRight (44)); t.removeFromRight (4);
         detachKey.setBounds (t.removeFromRight (60)); t.removeFromRight (4);
         libraryBig.setBounds (t.removeFromRight (62)); t.removeFromRight (4);
-        mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (12);
+        mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (4);
+        skinKey.setBounds (t.removeFromRight (84)); t.removeFromRight (12);
         fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
         twoDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (12);
         phraseKey.setBounds (t.removeFromRight (90)); t.removeFromRight (4);
@@ -1156,6 +1170,21 @@ void MainComponent::resized()
     }
     const bool libHere = ! detached;
     const bool big = bigLibrary && libHere;
+    skin.setVisible (skinMode && ! big);
+    if (skinMode && ! big)
+    {
+        // CONTROLLER skin: slim waveforms, the controller, the library below it
+        waves.setBounds (r.removeFromTop (deckCount == 4 ? 4 * 34 : 2 * 50));
+        for (auto& d : deckViews) d->setVisible (false);
+        mixer.setVisible (false);
+        miniMixer.setVisible (false);
+        samplerView.setVisible (false);
+        const int minLib = libHere ? 190 : 0;
+        const int skinH = juce::jmin (r.getHeight() - minLib, (int) (r.getWidth() / ControllerSkin::aspect()));
+        skin.setBounds (r.removeFromTop (juce::jmax (200, skinH)));
+        if (libHere) libraryView.setBounds (r);
+        return;
+    }
     int waveH = big ? (deckCount == 4 ? 4 * 32 : 2 * 44) : (deckCount == 4 ? 4 * 56 : 2 * 92);
     if (! libHere)   // browser in its own window: waveforms + decks take the whole screen
     {
@@ -1272,7 +1301,7 @@ void MainComponent::paint (juce::Graphics& g)
     else if (! showMixer)
     {
         static const char* chNames[] { "CH1", "CH2", "CH3", "CH4", "MASTER", "MIC", "SAMPLER" };
-        static const char* colorNames[] { "FILTER", "D-ECHO", "PITCH", "NOISE" };
+        static const char* colorNames[] { "FILTER", "D-ECHO", "PITCH", "NOISE", "SPACE", "CRUSH" };
         static const char* stemNames[] { "VOCAL", "INST", "DRUMS" };
         auto fxArea = t.removeFromRight (juce::jmin (380, t.getWidth())).reduced (0, 7);
         g.setColour (Theme::panel2);
@@ -1285,7 +1314,7 @@ void MainComponent::paint (juce::Graphics& g)
                     + (engine.beatOn.load() ? "  ON" : ""),
                     fxArea.reduced (8, 0), juce::Justification::centredLeft);
         g.setColour (Theme::accent);
-        g.drawText ("COLOR " + juce::String (colorNames[juce::jlimit (0, 3, engine.colorType.load())]), fxArea.reduced (8, 0), juce::Justification::centredRight);
+        g.drawText ("COLOR " + juce::String (colorNames[juce::jlimit (0, 5, engine.colorType.load())]), fxArea.reduced (8, 0), juce::Justification::centredRight);
     }
     if (engine.isRecording())
     {

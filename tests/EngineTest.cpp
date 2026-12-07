@@ -1110,7 +1110,7 @@ int main (int argc, char** argv)
         std::vector<float> l (512), r (512);
         bool finite = true;
         fx::ColorFx c; c.prepare (48000.0);
-        for (int type = 0; type < 4; ++type)
+        for (int type = 0; type < 6; ++type)
             for (float p : { 0.0f, 0.2f, 0.5f, 0.8f, 1.0f })
                 for (int b = 0; b < 20; ++b)
                 {
@@ -1118,7 +1118,7 @@ int main (int argc, char** argv)
                     c.process (l.data(), r.data(), 512, (fx::ColorType) type, p, 124.0);
                     for (int i = 0; i < 512; ++i) finite &= std::isfinite (l[(size_t) i]) && std::abs (l[(size_t) i]) < 20.0f;
                 }
-        check (finite, "SOUND COLOR FX x4 stable");
+        check (finite, "SOUND COLOR FX x6 stable (incl. SPACE, CRUSH)");
         fx::BeatFx bf; bf.prepare (48000.0, 512);
         finite = true;
         for (int type = 0; type < (int) fx::BeatType::count; ++type)

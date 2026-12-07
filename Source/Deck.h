@@ -64,6 +64,8 @@ public:
     enum Stem { vocal = 0, inst, drums };
     // Crossfader Fusion: per-stem gain set by the mixer each block (1 = untouched)
     std::array<std::atomic<float>, 3> stemMul { 1.0f, 1.0f, 1.0f };
+    // PART ISO: per-stem level from the mixer's HI / MID / LOW knobs (1 = full)
+    std::array<std::atomic<float>, 3> stemLevel { 1.0f, 1.0f, 1.0f };
     // Neural Mix FX: BEAT FX on one stem only (-1 = off). Set by the mixer each block.
     std::atomic<int> fxStem { -1 }, fxStemType { 1 };
     std::atomic<double> fxStemBeats { 1.0 };

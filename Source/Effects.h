@@ -35,7 +35,7 @@ struct DjEq
     static float knobToGain (float k);
 };
 
-enum class ColorType { filter = 0, dubEcho, pitch, noise };
+enum class ColorType { filter = 0, dubEcho, pitch, noise, space, crush };
 
 /** Per-channel SOUND COLOR FX (the DDJ-1000's D-ECHO / PITCH / NOISE / FILTER). param 0..1, 0.5 = off. */
 struct ColorFx
@@ -49,6 +49,9 @@ struct ColorFx
     juce::Random rng;
     juce::SmoothedValue<float> amount;
     ColorType lastType = ColorType::filter;
+    juce::Reverb reverb;                       // SPACE
+    std::vector<float> wetL, wetR;
+    float holdL = 0, holdR = 0; int holdCount = 0;   // CRUSH sample-and-hold
 };
 
 enum class BeatType

@@ -8,6 +8,7 @@
 #include "MidiLearn.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "LibraryTools.h"
+#include "ControllerSkin.h"
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
 {
@@ -66,6 +67,9 @@ private:
     MiniMixer miniMixer { engine };
     LibraryView libraryView { library, engine };
     SamplerView samplerView { engine };
+    ControllerSkin skin { engine, ctl };
+    ui::Key skinKey { "CONTROLLER", Theme::gold };
+    bool skinMode = false;
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
             libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green }, fusionKey { "XF FUSION", Theme::green }, fxStemKey { "FX: WHOLE", Theme::accent }, linkKey { "LINK", Theme::green }, vstKey { "VST FX", Theme::accent };
     juce::ThreadPool pool { 2 };

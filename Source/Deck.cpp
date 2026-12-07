@@ -505,7 +505,7 @@ pendingDone:
     wasExcursion = excursion;
 
     // ---- stems
-    for (int k = 0; k < 3; ++k) stemTarget[k] = (stemOn[(size_t) k].load() ? 1.0f : 0.0f) * juce::jlimit (0.0f, 1.0f, stemMul[(size_t) k].load());
+    for (int k = 0; k < 3; ++k) stemTarget[k] = (stemOn[(size_t) k].load() ? 1.0f : 0.0f) * juce::jlimit (0.0f, 1.0f, stemMul[(size_t) k].load()) * juce::jlimit (0.0f, 1.0f, stemLevel[(size_t) k].load());
     {
         const int want = cur->stems.load (std::memory_order_acquire) != nullptr ? fxStem.load() : -1;
         if (want != curFxStem) { stemFx.reset(); curFxStem = want; }

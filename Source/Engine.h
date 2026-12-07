@@ -45,6 +45,15 @@ public:
 
     std::atomic<float> crossfader { 0.5f }, headMix { 0.5f }, samplerVol { 0.8f }, masterVol { 1.0f };
     std::atomic<bool> masterCue { false }, samplerCue { false };
+    std::atomic<float> headVol { 1.0f };     // HEADPHONES LEVEL (gain)
+    std::atomic<float> boothVol { 1.0f };    // BOOTH LEVEL: master copy on outputs 5/6 when the interface has them
+
+    // MIC 1 / MIC 2 (audio inputs 1 and 2), mixed into the master
+    std::atomic<int> micMode { 0 };          // 0 OFF, 1 ON, 2 TALKOVER (ducks the music while you talk)
+    std::atomic<float> mic1 { 0.0f }, mic2 { 0.0f }, micHi { 0.5f }, micLow { 0.5f }, micPeak { 0.0f };
+    std::atomic<int> numInputs { 0 };
+    /** Message thread: opens inputs 1+2 on the current device (or the default input). Returns an error, empty on success. */
+    juce::String enableMicInput();
     std::atomic<int> colorType { 0 };        // fx::ColorType, FILTER by default
     std::atomic<int> xfCurve { 1 };          // 0 sharp cut, 1 smooth (constant power), 2 slow
 
@@ -114,6 +123,12 @@ private:
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     fx::BeatFx beatFx;
     juce::dsp::Limiter<float> limiter;
+    // mic: input samples (engine rate) wait here until processChunk takes them
+    juce::AudioBuffer<float> micRing { 2, 16384 }, micBuf { 2, 512 };
+    int micWrite = 0, micRead = 0, micAvail = 0;
+    float micDuck = 1.0f;
+    juce::dsp::IIR::Filter<float> micLowF, micHiF;
+    float micLowSet = -1, micHiSet = -1;
     juce::AudioProcessLoadMeasurer load;
 
     // keeps decks loading / the UI alive when no audio device is open (e.g. controller unplugged)

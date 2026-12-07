@@ -115,6 +115,9 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     limiter.setRelease (80.0f);
     load.reset (devRate, dev->getCurrentBufferSizeSamples());
     numOutputs.store (dev->getActiveOutputChannels().countNumberOfSetBits());
+    numInputs.store (dev->getActiveInputChannels().countNumberOfSetBits());
+    micWrite = micRead = micAvail = 0;
+    micLowF.reset(); micHiF.reset(); micLowSet = micHiSet = -1;
     outLatency.store ((dev->getOutputLatencyInSamples() + dev->getCurrentBufferSizeSamples()) / devRate
                       + (oversampler != nullptr ? oversampler->getLatencyInSamples() / devRate : 0.0));
 }
@@ -149,17 +152,36 @@ void Engine::renderStage (int k)
     }
 }
 
-void Engine::audioDeviceIOCallbackWithContext (const float* const*, int, float* const* out, int numOut, int n,
+void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                                const juce::AudioIODeviceCallbackContext&)
 {
     juce::AudioProcessLoadMeasurer::ScopedTimer timer (load, n);
     stageOuts = numOut;
+    // mic inputs -> ring (engine rate: every 2^f-th sample of an oversampled device; speech has nothing up there)
+    if (micMode.load() != 0 && numIn > 0 && in != nullptr)
+    {
+        const int step = 1 << oversampleLog2.load();
+        const int size = micRing.getNumSamples();
+        for (int i = 0; i < n; i += step)
+        {
+            for (int c = 0; c < 2; ++c)
+            {
+                const float* src = c < numIn ? in[c] : nullptr;
+                micRing.setSample (c, micWrite, src != nullptr ? src[i] : 0.0f);
+            }
+            micWrite = (micWrite + 1) % size;
+            if (micAvail < size) ++micAvail; else micRead = (micRead + 1) % size;
+        }
+    }
+    else micAvail = 0;
     auto emit = [&] (const juce::AudioBuffer<float>& src, int srcStart, int dstStart, int k)
     {
         for (int ch = 0; ch < numOut; ++ch)
         {
             if (out[ch] == nullptr) continue;
             if (ch < 4) juce::FloatVectorOperations::copy (out[ch] + dstStart, src.getReadPointer (ch, srcStart), k);
+            else if (ch < 6 && routing.load() == 0)   // BOOTH: outputs 5/6 = master x BOOTH LEVEL
+                juce::FloatVectorOperations::copyWithMultiply (out[ch] + dstStart, src.getReadPointer (ch - 4, srcStart), boothVol.load(), k);
             else juce::FloatVectorOperations::clear (out[ch] + dstStart, k);
         }
     };
@@ -449,10 +471,44 @@ void Engine::processChunk (int n)
     if (loopSource == 0) { loopSrc.copyFrom (0, 0, mL, n); loopSrc.copyFrom (1, 0, mR, n); }
     looper.process (loopSrc.getReadPointer (0), loopSrc.getReadPointer (1), mL, mR, n, ref.valid ? ref.bpm : 0.0, ref.phraseBeat);
 
+    // MIC 1 + 2 -> master (TALKOVER ducks everything else by ~18 dB while the mic is in use)
+    const int mm = micMode.load();
+    bool micFxDone = false;
+    if (mm != 0 && micAvail > 0)
+    {
+        const int size = micRing.getNumSamples();
+        const int k = juce::jmin (n, micAvail);
+        auto* a = micBuf.getWritePointer (0); auto* b = micBuf.getWritePointer (1);
+        juce::FloatVectorOperations::clear (a, n);
+        const float g1 = std::pow (mic1.load(), 2.0f) * 2.8f, g2 = std::pow (mic2.load(), 2.0f) * 2.8f;   // up to +9 dB
+        for (int i = 0; i < k; ++i)
+        {
+            a[i] = micRing.getSample (0, micRead) * g1 + micRing.getSample (1, micRead) * g2;
+            micRead = (micRead + 1) % size;
+        }
+        micAvail -= k;
+        const float lo = micLow.load(), hi = micHi.load();
+        if (lo != micLowSet) { micLowF.coefficients = juce::dsp::IIR::Coefficients<float>::makeLowShelf (sampleRate, 100.0, 0.7f, juce::Decibels::decibelsToGain ((lo - 0.5f) * 24.0f)); micLowSet = lo; }
+        if (hi != micHiSet)  { micHiF.coefficients  = juce::dsp::IIR::Coefficients<float>::makeHighShelf (sampleRate, 10000.0, 0.7f, juce::Decibels::decibelsToGain ((hi - 0.5f) * 24.0f)); micHiSet = hi; }
+        float pk = 0;
+        for (int i = 0; i < n; ++i) { a[i] = micHiF.processSample (micLowF.processSample (a[i])); pk = juce::jmax (pk, std::abs (a[i])); }
+        juce::FloatVectorOperations::copy (b, a, n);
+        micPeak.store (juce::jmax (pk, micPeak.load() * 0.92f));
+        if (bfCh == 5) { beatFx.process (a, b, n, bfType, bfBeats, bfLevel, bfOn, refBpm); micFxDone = true; }
+        for (int i = 0; i < n; ++i)
+        {
+            const float target = (mm == 2 && micPeak.load() > 0.03f) ? 0.125f : 1.0f;
+            micDuck += (target - micDuck) * (target < micDuck ? 0.002f : 0.0002f);
+            mL[i] = mL[i] * micDuck + a[i];
+            mR[i] = mR[i] * micDuck + b[i];
+        }
+    }
+    else { micPeak.store (micPeak.load() * 0.9f); micDuck = 1.0f; }
+
     // master: BEAT FX on MASTER is done by the DDJ-1000 hardware when it is connected
     if (bfCh == 4 && ! hardwareMasterFx.load())
         beatFx.process (mL, mR, n, bfType, bfBeats, bfLevel, bfOn, refBpm);
-    else if (bfCh == 5 || (bfCh == 4 && hardwareMasterFx.load()))
+    else if ((bfCh == 5 && ! micFxDone) || (bfCh == 4 && hardwareMasterFx.load()))
         beatFx.process (mL, mR, n, bfType, bfBeats, bfLevel, false, refBpm);   // keep tails ringing out
 
     vst.process (VstRack::master, mL, mR, n);
@@ -472,8 +528,8 @@ void Engine::processChunk (int n)
 
     // headphones: CUE <-> MASTER
     if (masterCue.load()) { juce::FloatVectorOperations::add (cL, mL, n); juce::FloatVectorOperations::add (cR, mR, n); }
-    const float hm = headMix.load();
-    const float gc = std::cos (hm * juce::MathConstants<float>::halfPi), gm = std::sin (hm * juce::MathConstants<float>::halfPi);
+    const float hm = headMix.load(), hv = headVol.load();
+    const float gc = std::cos (hm * juce::MathConstants<float>::halfPi) * hv, gm = std::sin (hm * juce::MathConstants<float>::halfPi) * hv;
     for (int i = 0; i < n; ++i)
     {
         cL[i] = juce::jlimit (-1.0f, 1.0f, cL[i] * gc + mL[i] * gm);
@@ -544,4 +600,28 @@ void Engine::stopRecording()
         const juce::ScopedLock sl (writerLock);
         old = std::move (writer);
     }
+}
+
+juce::String Engine::enableMicInput()
+{
+    auto setup = deviceManager.getAudioDeviceSetup();
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev != nullptr && dev->getActiveInputChannels().countNumberOfSetBits() > 0) return {};
+    const auto before = setup;
+    if (setup.inputDeviceName.isEmpty())
+        if (auto* type = deviceManager.getCurrentDeviceTypeObject())
+        {
+            type->scanForDevices();
+            const auto names = type->getDeviceNames (true);
+            if (names.isEmpty()) return "No microphone input found on this audio device.";
+            // ASIO / same-device types: the input is the output device itself
+            setup.inputDeviceName = names.contains (setup.outputDeviceName) ? setup.outputDeviceName
+                                                                           : names[juce::jmax (0, type->getDefaultDeviceIndex (true))];
+        }
+    setup.useDefaultInputChannels = false;
+    setup.inputChannels.clear();
+    setup.inputChannels.setRange (0, 2, true);
+    auto err = deviceManager.setAudioDeviceSetup (setup, true);
+    if (err.isNotEmpty()) { deviceManager.setAudioDeviceSetup (before, true); return "Couldn't open the mic input: " + err; }
+    return {};
 }

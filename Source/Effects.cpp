@@ -116,21 +116,42 @@ void ColorFx::prepare (double s)
     echo.prepare ((int) (sr * 2.5));
     shifter.prepare (sr);
     amount.reset (sr, 0.03);
+    reverb.setSampleRate (sr);
+    juce::Reverb::Parameters p; p.roomSize = 0.86f; p.damping = 0.35f; p.wetLevel = 1.0f; p.dryLevel = 0.0f; p.width = 1.0f;
+    reverb.setParameters (p);
+    wetL.assign (4096, 0.0f); wetR.assign (4096, 0.0f);
 }
 
 void ColorFx::process (float* L, float* R, int n, ColorType type, float param, double bpm)
 {
     if (type != lastType)
     {
-        filt.reset(); noiseFilt.reset(); echoFilt.reset(); echo.clear(); shifter.reset();
+        filt.reset(); noiseFilt.reset(); echoFilt.reset(); echo.clear(); shifter.reset(); reverb.reset(); holdCount = 0;
         lastType = type;
     }
     float x = (param - 0.5f) * 2.0f;                         // -1..+1
     if (std::abs (x) < 0.03f) x = 0.0f;
     amount.setTargetValue (x);
-    const bool echoTail = type == ColorType::dubEcho;
+    const bool echoTail = type == ColorType::dubEcho || type == ColorType::space;
     if (x == 0.0f && ! amount.isSmoothing() && ! echoTail)
         return;
+
+    if (type == ColorType::space)
+    {
+        // SPACE: reverb send, high-passed (right) or low-passed (left) the further the knob turns
+        n = juce::jmin (n, (int) wetL.size());
+        for (int i = 0; i < n; ++i)
+        {
+            const float a = amount.getNextValue(), m = std::abs (a);
+            filt.setType (a < 0 ? juce::dsp::StateVariableTPTFilterType::lowpass : juce::dsp::StateVariableTPTFilterType::highpass);
+            filt.setCutoffFrequency (a < 0 ? 12000.0f * std::pow (300.0f / 12000.0f, m) : 40.0f * std::pow (2500.0f / 40.0f, m));
+            wetL[(size_t) i] = filt.processSample (0, L[i] * m);
+            wetR[(size_t) i] = filt.processSample (1, R[i] * m);
+        }
+        reverb.processStereo (wetL.data(), wetR.data(), n);
+        for (int i = 0; i < n; ++i) { L[i] += wetL[(size_t) i] * 0.8f; R[i] += wetR[(size_t) i] * 0.8f; }
+        return;
+    }
 
     const double beat = 60.0 / (bpm > 0 ? bpm : 120.0) * sr;
     for (int i = 0; i < n; ++i)
@@ -178,6 +199,23 @@ void ColorFx::process (float* L, float* R, int n, ColorType type, float param, d
                 noiseFilt.setCutoffFrequency (a < 0 ? 16000.0f * std::pow (200.0f / 16000.0f, m) : 30.0f * std::pow (8000.0f / 30.0f, m));
                 l = noiseFilt.processSample (0, l + nz);
                 r = noiseFilt.processSample (1, r + nz);
+                break;
+            }
+            case ColorType::space: break;
+            case ColorType::crush:
+            {
+                if (m < 0.001f) break;
+                // fewer bits + sample-and-hold, then a filter that closes (left) or opens (right)
+                const int hold = 1 + (int) (m * m * 24.0f);
+                if (holdCount <= 0) { holdL = l; holdR = r; holdCount = hold; }
+                --holdCount;
+                const float steps = std::pow (2.0f, 16.0f - 12.0f * m);
+                const float cl = std::round (holdL * steps) / steps, cr = std::round (holdR * steps) / steps;
+                filt.setType (a < 0 ? juce::dsp::StateVariableTPTFilterType::lowpass : juce::dsp::StateVariableTPTFilterType::highpass);
+                filt.setCutoffFrequency (a < 0 ? 18000.0f * std::pow (800.0f / 18000.0f, m) : 20.0f * std::pow (1500.0f / 20.0f, m));
+                const float wet = juce::jmin (1.0f, m * 3.0f);
+                l = l * (1 - wet) + filt.processSample (0, cl) * wet;
+                r = r * (1 - wet) + filt.processSample (1, cr) * wet;
                 break;
             }
         }

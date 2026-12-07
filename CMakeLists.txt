@@ -92,7 +92,7 @@ target_sources(VegaDJ PRIVATE
     Source/LibraryView.cpp
     Source/MainComponent.cpp
     Source/Stems.cpp
-    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp Source/UsbExport.cpp Source/Quality.cpp Source/LibraryTools.cpp Source/ToolsUI.cpp
+    Source/Automix.cpp Source/Looper.cpp Source/VstRack.cpp Source/UsbExport.cpp Source/Quality.cpp Source/LibraryTools.cpp Source/ToolsUI.cpp Source/ControllerSkin.cpp
     Source/MidiLearn.cpp)
 
 target_compile_definitions(VegaDJ PRIVATE
