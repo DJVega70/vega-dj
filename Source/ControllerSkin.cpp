@@ -7,7 +7,7 @@ namespace
     juce::Rectangle<float> circ (float cx, float cy, float r) { return { cx - r, cy - r, r * 2, r * 2 }; }
 
     const juce::Colour cDrums { 0xff2f6bff }, cVocal { 0xff19d3a2 }, cInst { 0xffff3b4a };
-    const juce::Colour cOrange { 0xffff8a1f }, cGreen { 0xff27e36a }, cBlue { 0xff2f8cff }, cPrint { 0xffc9c9d0 }, cPrintDim { 0xff7d7d86 };
+    const juce::Colour cOrange { 0xffff8a1f }, cGreen { 0xff27e36a }, cBlue { 0xff2f8cff }, cPrint { 0xffe2e2e8 }, cPrintDim { 0xffa2a2ac };
 
     // channel strips left to right: 3 1 2 4
     constexpr int stripChannel[] { 2, 0, 1, 3 };
@@ -19,7 +19,7 @@ namespace
               juce::Justification j = juce::Justification::centred, bool bold = true)
     {
         g.setColour (c);
-        g.setFont (Theme::ui (size, bold));
+        g.setFont (Theme::ui (juce::jmax (size, 6.5f), bold));   // small print stays readable when the skin is scaled down
         if (t.containsChar ('\n')) g.drawFittedText (t, juce::Rectangle<float> (x, y, w, h).toNearestInt(), j, 2, 1.0f);
         else g.drawText (t, juce::Rectangle<float> (x, y, w, h), j, false);
     }
@@ -886,7 +886,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         txt (g, ox + 330, 24, 46, 10, "CALL", 8, cPrint);
         txt (g, ox + 388, 39, 70, 14, "CUE/LOOP", 8.5f, cPrint, juce::Justification::centredLeft);
         txt (g, ox + 316, 58, 30, 8, "DELETE", 5.5f, cPrintDim); txt (g, ox + 362, 58, 30, 8, "MEMORY", 5.5f, cPrintDim);
-        txt (g, ox + 446, 72, 90, 9, "PUSH: LOAD", 6, cPrintDim);
+        txt (g, ox + 446, 79, 90, 10, "PUSH: LOAD", 7, cPrint);
         txt (g, ox + 20, 75, 48, 10, "IN - 1/2X", 7.5f, cPrint); txt (g, ox + 76, 75, 48, 10, "OUT - 2X", 7.5f, cPrint);
         txt (g, ox + 126, 75, 62, 10, "4 BEAT/EXIT", 7.5f, cPrint);
         txt (g, ox + 180, 96, 40, 12, "LOOP", 8.5f, cPrint, juce::Justification::centredLeft);
