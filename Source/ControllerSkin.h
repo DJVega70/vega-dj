@@ -90,6 +90,7 @@ private:
     Ddj1000& ctl;
     std::vector<Ctl> ctls;
     juce::Image staticLayer;
+    std::array<juce::Image, 4> stripImg;     // jog-screen waveforms
     juce::AffineTransform toScreen;
     float scale = 1.0f;
 
@@ -103,6 +104,7 @@ private:
     std::array<bool, 4> partIso {};
     std::array<std::array<float, 3>, 4> isoLevel {};     // PART ISO knob positions (HI vocal, MID inst, LOW drums)
     float browseTurn = 0.0f, staticScale = 0.0f;
+    int idleTick = 0;
     bool dragged = false, rightShift = false;
     juce::String toastText;
     juce::uint32 toastUntil = 0;

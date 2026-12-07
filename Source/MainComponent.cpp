@@ -274,6 +274,7 @@ MainComponent::MainComponent()
     skin.linkOn = [this] { return engine.link.isEnabled(); };
     skin.jogFeel = (float) p->getDoubleValue ("skinJogFeel", 0.5);
     skin.onChanged = [this] { props.getUserSettings()->setValue ("skinJogFeel", skin.jogFeel); };
+    skin.artFor = [this] (const juce::File& f, int size) { return library.artwork.get (f, size); };
     libraryView.onLoad = [this] (int d, const juce::File& f) { loadToDeck (d, f, false); };
     libraryView.pickDeck = [this] { return pickFreeDeck(); };
     libraryView.onPrepareStems = [this] (const juce::Array<juce::File>& files) { for (auto& f : files) prepareStems (f, false); };
@@ -281,7 +282,7 @@ MainComponent::MainComponent()
     libraryView.onImportMusic = [this] { openImportMusic(); };
     libraryView.onRemoveDuplicates = [this] { openRemoveDuplicates(); };
     libraryView.onCueSheet = [this] { openCueSheetTool(); };
-    library.artwork.onLoaded = [this] { libraryView.repaintRows(); for (auto& d : deckViews) if (d != nullptr && d->isVisible()) d->repaint(); };
+    library.artwork.onLoaded = [this] { libraryView.repaintRows(); skin.repaint(); for (auto& d : deckViews) if (d != nullptr && d->isVisible()) d->repaint(); };
     miniMixer.stemsReady = [this] (int d) { auto t = engine.decks[(size_t) d]->track(); return t != nullptr && t->stems.load() != nullptr; };
     miniMixer.onPrepareStems = [this] (int d) { if (auto t = engine.decks[(size_t) d]->track()) { stemModelDeclined = false; prepareStems (t->file, true); } };
     libraryView.suggestRef = [this]
@@ -1237,10 +1238,11 @@ void MainComponent::resized()
     const bool libHere = ! detached;
     const bool big = bigLibrary && libHere;
     skin.setVisible (skinMode && ! big);
+    waves.setVisible (! (skinMode && ! big));
     if (skinMode && ! big)
     {
-        // CONTROLLER skin: slim waveforms, the controller, the library below it
-        waves.setBounds (r.removeFromTop (deckCount == 4 ? 4 * 34 : 2 * 50));
+        // CONTROLLER skin: the waveforms live in the jog screens; the controller, the library below it
+        waves.setVisible (false);
         for (auto& d : deckViews) d->setVisible (false);
         mixer.setVisible (false);
         miniMixer.setVisible (false);

@@ -13,7 +13,7 @@ namespace
     constexpr int stripChannel[] { 2, 0, 1, 3 };
     constexpr float stripX[] { 133, 215, 297, 379 };
     constexpr float mixX = 545;    // mixer panel left edge in design space
-    constexpr float jogR = 185, jogLedR = 150, jogDispR = 64;
+    constexpr float jogR = 185, jogLedR = 150, jogDispR = 100;
 
     void txt (juce::Graphics& g, float x, float y, float w, float h, const juce::String& t, float size, juce::Colour c,
               juce::Justification j = juce::Justification::centred, bool bold = true)
@@ -778,7 +778,13 @@ void ControllerSkin::itemDropped (const SourceDetails& s)
 
 void ControllerSkin::timerCallback()
 {
-    if (isShowing()) repaint();
+    if (! isShowing()) return;
+    // full speed while something moves (a deck playing, meters falling, a control in use); a slow refresh when idle saves the GPU
+    bool busy = active >= 0 || juce::Time::getMillisecondCounter() < toastUntil || engine.micMode.load() != 0;
+    for (int i = 0; i < 4 && ! busy; ++i)
+        busy = engine.decks[(size_t) i]->playing.load() || engine.decks[(size_t) i]->jogTouch.load() || engine.channels[(size_t) i].peak.load() > 0.001f;
+    busy = busy || engine.masterPeakL.load() > 0.001f;
+    if (busy || ++idleTick % 6 == 0) repaint();
 }
 
 // =====================================================================  painting
@@ -1303,11 +1309,11 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1c1c20), ctr.x - 80, ctr.y - 120, juce::Colour (0xff060607), ctr.x + 80, ctr.y + 120, false));
     g.fillEllipse (circ (ctr.x, ctr.y, jogLedR - 3));
     g.setColour (juce::Colours::white.withAlpha (0.03f));
-    for (int k = 0; k < 6; ++k) g.drawEllipse (circ (ctr.x, ctr.y, jogDispR + 12 + k * 12.0f), 0.8f);
+    for (int k = 0; k < 3; ++k) g.drawEllipse (circ (ctr.x, ctr.y, jogDispR + 20 + k * 9.0f), 0.8f);
     // sheen that turns with the platter
     {
         juce::Path sheen;
-        sheen.addPieSegment (circ (ctr.x, ctr.y, jogLedR - 5), rot - 0.35f, rot + 0.35f, (jogDispR + 6) / (jogLedR - 5));
+        sheen.addPieSegment (circ (ctr.x, ctr.y, jogLedR - 5), rot - 0.35f, rot + 0.35f, (jogDispR + 15) / (jogLedR - 5));
         g.setColour (juce::Colours::white.withAlpha (0.05f));
         g.fillPath (sheen);
         const auto m = ctr.getPointOnCircumference (jogLedR - 14, rot);
@@ -1315,63 +1321,204 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
         g.fillEllipse (circ (m.x, m.y, 3.0f));
     }
 
-    // centre display
-    const auto disp = circ (ctr.x, ctr.y, jogDispR);
-    g.setColour (juce::Colour (0xff000000));
-    g.fillEllipse (disp.expanded (3));
-    g.setColour (juce::Colour (0xff3a3a40));
-    g.drawEllipse (disp.expanded (3), 1.0f);
+    // ---------------- centre display (all the deck information, like the hardware's jog screen)
+    const float R = jogDispR;
+    const auto disp = circ (ctr.x, ctr.y, R);
+    // bezel: DECK, deck numbers, SYNC / BEAT SYNC / MASTER
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a40), ctr.x, ctr.y - R - 14, juce::Colour (0xff121214), ctr.x, ctr.y + R + 14, false));
+    g.fillEllipse (disp.expanded (14));
+    g.setColour (juce::Colours::black);
+    g.fillEllipse (disp);
+    {
+        const int other = di < 2 ? di + 2 : di - 2;
+        txtC (g, ctr.x, ctr.y - R - 7, "DECK", 6.5f, cPrint);
+        const auto pl = ctr.getPointOnCircumference (R + 7, -0.5f), pr = ctr.getPointOnCircumference (R + 7, 0.5f);
+        txtC (g, pl.x, pl.y, juce::String (other + 1), 8.5f, cPrintDim);
+        txtC (g, pr.x, pr.y, juce::String (di + 1), 9.5f, col);
+        auto arcText = [&] (const juce::String& s, float angle, juce::Colour c)
+        {
+            const auto p = ctr.getPointOnCircumference (R + 7, angle);
+            g.saveState();
+            g.addTransform (juce::AffineTransform::rotation (angle - juce::MathConstants<float>::pi, p.x, p.y));
+            txtC (g, p.x, p.y, s, 6.0f, c);
+            g.restoreState();
+        };
+        arcText ("SYNC", juce::MathConstants<float>::pi * 1.22f, d.sync.load() ? cBlue.brighter (0.3f) : cPrintDim);
+        arcText ("BEAT SYNC", juce::MathConstants<float>::pi, cPrint);
+        arcText ("MASTER", juce::MathConstants<float>::pi * 0.78f, d.syncMaster.load() ? cOrange : cPrintDim);
+    }
     if (t == nullptr)
     {
-        txtC (g, ctr.x, ctr.y - 12, "DECK " + juce::String (di + 1), 9, col);
-        txtC (g, ctr.x, ctr.y + 6, "drop a track", 7, cPrintDim, false);
-        txtC (g, ctr.x, ctr.y + 16, "or push BROWSE", 7, cPrintDim, false);
+        txtC (g, ctr.x, ctr.y - 14, "DECK " + juce::String (di + 1), 11, col);
+        txtC (g, ctr.x, ctr.y + 6, "drop a track here", 8, cPrintDim, false);
+        txtC (g, ctr.x, ctr.y + 18, "or push BROWSE", 8, cPrintDim, false);
         return;
     }
+
     const double len = t->lengthSeconds(), pos = d.posSec.load();
-    const double prog = len > 0 ? juce::jlimit (0.0, 1.0, pos / len) : 0.0;
     const double remain = len - pos;
-    // progress arc
+    const bool warn = remain < 30.0 && d.playing.load() && (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
+
+    g.saveState();
     {
+        juce::Path clip; clip.addEllipse (disp.reduced (1));
+        g.reduceClipRegion (clip);
+    }
+
+    // artwork (top)
+    if (artFor)
+    {
+        auto art = artFor (t->file, 64);
+        const juce::Rectangle<float> ar (ctr.x - 15, ctr.y - R + 8, 30, 30);
+        if (art.isValid()) g.drawImage (art, ar, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+        else { g.setColour (col.withAlpha (0.25f)); g.fillRoundedRectangle (ar, 3); }
+    }
+
+    // key (left), BPM (centre), tempo + range (right)
+    {
+        const int ks = d.keyShift.load();
+        const juce::String key = (ks > 0 ? "+" : ks < 0 ? "" : juce::String::fromUTF8 ("\xc2\xb1")) + juce::String (ks) + " "
+                                 + (t->key >= 0 ? analysis::keyName (d.effectiveKey()) : juce::String ("-"));
+        txt (g, ctr.x - R + 20, ctr.y - 50, 46, 12, key, 8, ks != 0 ? cBlue.brighter (0.4f) : Theme::yellow, juce::Justification::centredLeft);
+        static const char* rn[] { "6", "10", "16", "W" };
+        const double pct = d.tempo.load() * Deck::rangeFor (d.tempoRange.load()) * 100.0;
+        txt (g, ctr.x + R - 70, ctr.y - 50, 36, 12, (pct >= 0 ? "" : "-") + juce::String (std::abs (pct), 1) + "%", 8, cPrint, juce::Justification::centredRight);
+        const juce::Rectangle<float> badge (ctr.x + R - 32, ctr.y - 49, 14, 10);
+        g.setColour (Theme::red.withAlpha (0.85f)); g.fillRoundedRectangle (badge, 2);
+        txt (g, badge.getX(), badge.getY(), badge.getWidth(), badge.getHeight(), rn[juce::jlimit (0, 3, d.tempoRange.load())], 6.5f, juce::Colours::white);
+        if (d.keylock.load()) txt (g, ctr.x + R - 70, ctr.y - 38, 52, 9, "MT", 6.5f, Theme::red, juce::Justification::centredRight);
+        g.setColour (juce::Colours::white);
+        g.setFont (Theme::mono (24.0f, true));
+        g.drawText (d.effBpm.load() > 0 ? juce::String (d.effBpm.load(), 1) : juce::String ("---.-"), juce::Rectangle<float> (ctr.x - 50, ctr.y - 60, 100, 28), juce::Justification::centred);
+    }
+
+    // scrolling waveform strip with beat grid, hot cues, loop and playhead
+    const juce::Rectangle<float> strip (ctr.x - R, ctr.y - 20, R * 2, 40);
+    if (! t->wLow.empty())
+    {
+        const double rate = juce::jmax (0.05, d.rate.load());
+        const double span = 7.0 * rate;                            // seconds across the strip
+        const float ps = scale * juce::jmax (1.0f, staticScale);
+        const int w = juce::jmax (8, (int) (strip.getWidth() * ps)), h = juce::jmax (8, (int) (strip.getHeight() * ps));
+        auto& img = stripImg[(size_t) di];
+        if (img.getWidth() != w || img.getHeight() != h) img = juce::Image (juce::Image::ARGB, w, h, true);
+        {
+            juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
+            auto px = [] (juce::Colour c) { return juce::PixelARGB (c.getAlpha(), c.getRed(), c.getGreen(), c.getBlue()); };
+            const auto bg = px (juce::Colours::black), lowP = px (Theme::waveLow), midP = px (Theme::waveMid), hiP = px (Theme::waveHigh);
+            const auto lowD = px (Theme::waveLow.darker (0.9f)), midD = px (Theme::waveMid.darker (1.1f)), hiD = px (Theme::waveHigh.darker (1.6f));
+            const double colsPerSec = t->sampleRate / Track::waveHop, secPerPx = span / w;
+            const int nCols = (int) t->wLow.size();
+            const float mid = h * 0.5f;
+            for (int x = 0; x < w; ++x)
+            {
+                const double t0 = pos + (x - w * 0.5) * secPerPx;
+                const int c0 = (int) std::floor (t0 * colsPerSec), c1 = juce::jmax (c0 + 1, (int) std::floor ((t0 + secPerPx) * colsPerSec));
+                int lo = 0, mi = 0, hi = 0;
+                for (int c = juce::jmax (0, c0); c < juce::jmin (nCols, c1); ++c)
+                {
+                    lo = juce::jmax (lo, (int) t->wLow[(size_t) c]); mi = juce::jmax (mi, (int) t->wMid[(size_t) c]); hi = juce::jmax (hi, (int) t->wHigh[(size_t) c]);
+                }
+                const bool past = x < w / 2;
+                const int aLo = (int) (lo / 255.0f * mid), aMi = (int) (mi / 255.0f * mid * 0.8f), aHi = (int) (hi / 255.0f * mid * 0.55f);
+                for (int y = 0; y < h; ++y)
+                {
+                    const int dy = (int) std::abs (y - mid);
+                    auto p = bg;
+                    if (dy <= aHi) p = past ? hiD : hiP; else if (dy <= aMi) p = past ? midD : midP; else if (dy <= aLo) p = past ? lowD : lowP;
+                    *(juce::PixelARGB*) bd.getPixelPointer (x, y) = p;
+                }
+            }
+        }
+        g.drawImage (img, strip);
+        auto xFor = [&] (double sec) { return (float) (strip.getCentreX() + (sec - pos) / span * strip.getWidth()); };
+        // loop
+        const double li = d.loopInSec.load(), lo = d.loopOutSec.load();
+        if (li >= 0)
+        {
+            const float x0 = xFor (li), x1 = lo > li ? xFor (lo) : x0 + 1.5f;
+            g.setColour (cOrange.withAlpha (d.looping.load() ? 0.28f : 0.12f));
+            g.fillRect (juce::Rectangle<float> (x0, strip.getY(), x1 - x0, strip.getHeight()));
+        }
+        // beat grid: ticks under the strip, downbeats in red
+        if (t->bpm > 0)
+        {
+            const double b0 = std::ceil (t->beatAt (pos - span * 0.5)), b1 = t->beatAt (pos + span * 0.5);
+            for (double b = b0; b <= b1 && b - b0 < 64; b += 1.0)
+            {
+                const float x = xFor (t->timeAtBeat (b));
+                const bool bar = std::fmod (b, 4.0) == 0.0;
+                g.setColour (bar ? Theme::red : juce::Colours::white.withAlpha (0.55f));
+                g.fillRect (x - 0.5f, strip.getBottom() - (bar ? 6.0f : 4.0f), 1.0f, bar ? 6.0f : 4.0f);
+                g.fillRect (x - 0.5f, strip.getY(), 1.0f, bar ? 6.0f : 4.0f);
+            }
+        }
+        // hot cues: coloured flags above the strip
+        for (int i = 0; i < 16; ++i)
+        {
+            const double hs = d.hotSec[(size_t) i].load();
+            if (hs < 0 || std::abs (hs - pos) > span * 0.5) continue;
+            const float x = xFor (hs);
+            g.setColour (Theme::hotCue (i));
+            g.fillRect (x - 0.5f, strip.getY(), 1.0f, strip.getHeight());
+            const juce::Rectangle<float> flag (x - 4.5f, strip.getY() - 10, 9, 9);
+            g.fillRoundedRectangle (flag, 1.5f);
+            txt (g, flag.getX(), flag.getY(), flag.getWidth(), flag.getHeight(), juce::String::charToString ((juce::juce_wchar) ('A' + i)), 6.0f, juce::Colours::black);
+        }
+        // cue point
+        const float cx = xFor (d.cueSec.load());
+        if (std::abs (cx - strip.getCentreX()) < strip.getWidth() * 0.5f)
+        {
+            juce::Path tri; tri.addTriangle (cx - 3.5f, strip.getBottom() + 6, cx + 3.5f, strip.getBottom() + 6, cx, strip.getBottom());
+            g.setColour (cOrange); g.fillPath (tri);
+        }
+        // playhead
+        g.setColour (juce::Colours::white);
+        g.fillRect (strip.getCentreX() - 0.75f, strip.getY() - 2, 1.5f, strip.getHeight() + 4);
+    }
+
+    // platter needle (turns like the record) - drawn faintly so the screen stays readable
+    {
+        const auto tip = ctr.getPointOnCircumference (R - 6, rot);
+        g.setColour (juce::Colours::white.withAlpha (0.55f));
+        g.drawLine (juce::Line<float> (ctr, tip), 2.5f);
+        g.fillEllipse (circ (ctr.x, ctr.y, 3.0f));
+    }
+
+    // time remaining + title
+    g.setFont (Theme::mono (20.0f, true));
+    g.setColour (warn ? Theme::red : juce::Colours::white);
+    g.drawText ("-" + mmss (remain).dropLastCharacters (2), juce::Rectangle<float> (ctr.x - 60, ctr.y + 26, 120, 24), juce::Justification::centred);
+    juce::String title = t->title.isNotEmpty() ? t->title : t->file.getFileNameWithoutExtension();
+    txt (g, ctr.x - R * 0.7f, ctr.y + 50, R * 1.4f, 11, title, 7.5f, cPrint, juce::Justification::centred, false);
+    if (t->artist.isNotEmpty()) txt (g, ctr.x - R * 0.6f, ctr.y + 61, R * 1.2f, 10, t->artist, 6.5f, cPrintDim, juce::Justification::centred, false);
+    if (d.looping.load())
+    {
+        const double lb = t->bpm > 0 ? (d.loopOutSec.load() - d.loopInSec.load()) * t->bpm / 60.0 : 0.0;
+        txtC (g, ctr.x, ctr.y + 76, "LOOP " + (lb >= 1 ? juce::String ((int) std::lround (lb)) : "1/" + juce::String ((int) std::lround (1.0 / juce::jmax (0.01, lb)))), 7, cOrange);
+    }
+    else if (d.slip.load()) txtC (g, ctr.x, ctr.y + 76, "SLIP", 7, Theme::red);
+    g.restoreState();
+
+    // progress ring on the screen edge: white = played, red when < 30 s left, hot cues + cue point marked
+    {
+        const double prog = len > 0 ? juce::jlimit (0.0, 1.0, pos / len) : 0.0;
         juce::Path bg, fg;
-        bg.addCentredArc (ctr.x, ctr.y, jogDispR - 4, jogDispR - 4, 0, 0, juce::MathConstants<float>::twoPi, true);
-        g.setColour (juce::Colour (0xff222226));
-        g.strokePath (bg, juce::PathStrokeType (3.0f));
-        fg.addCentredArc (ctr.x, ctr.y, jogDispR - 4, jogDispR - 4, 0, 0, (float) (prog * juce::MathConstants<double>::twoPi), true);
-        const bool warn = remain < 30.0 && d.playing.load() && (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
+        bg.addCentredArc (ctr.x, ctr.y, R + 1, R + 1, 0, 0, juce::MathConstants<float>::twoPi, true);
+        g.setColour (juce::Colour (0xff26262b));
+        g.strokePath (bg, juce::PathStrokeType (2.5f));
+        fg.addCentredArc (ctr.x, ctr.y, R + 1, R + 1, 0, 0, (float) (prog * juce::MathConstants<double>::twoPi), true);
         g.setColour (warn ? Theme::red : juce::Colours::white);
-        g.strokePath (fg, juce::PathStrokeType (3.0f));
-        // hot cue ticks
+        g.strokePath (fg, juce::PathStrokeType (2.5f));
         for (int i = 0; i < 8; ++i)
         {
             const double hs = d.hotSec[(size_t) i].load();
             if (hs < 0 || len <= 0) continue;
-            const auto p = ctr.getPointOnCircumference (jogDispR - 4, (float) (hs / len * juce::MathConstants<double>::twoPi));
+            const auto p = ctr.getPointOnCircumference (R + 1, (float) (hs / len * juce::MathConstants<double>::twoPi));
             g.setColour (Theme::hotCue (i));
-            g.fillEllipse (circ (p.x, p.y, 2.2f));
+            g.fillEllipse (circ (p.x, p.y, 2.4f));
         }
     }
-    // text
-    txtC (g, ctr.x, ctr.y - 42, "DECK " + juce::String (di + 1), 7, col);
-    const juce::String key = t->key >= 0 ? analysis::camelot (d.effectiveKey()) : juce::String ("-");
-    txt (g, ctr.x - 50, ctr.y - 33, 30, 12, key, 8, Theme::yellow, juce::Justification::centredLeft);
-    const double pct = d.tempo.load() * Deck::rangeFor (d.tempoRange.load()) * 100.0;
-    txt (g, ctr.x + 14, ctr.y - 33, 38, 12, (pct >= 0 ? "+" : "") + juce::String (pct, 1) + "%", 7, cPrint, juce::Justification::centredRight);
-    g.setColour (juce::Colours::white);
-    g.setFont (Theme::mono (17.0f, true));
-    g.drawText (d.effBpm.load() > 0 ? juce::String (d.effBpm.load(), 2) : juce::String ("---.--"), juce::Rectangle<float> (ctr.x - 50, ctr.y - 22, 100, 22), juce::Justification::centred);
-    g.setFont (Theme::mono (12.0f, true));
-    g.setColour (remain < 30.0 ? Theme::red : Theme::text);
-    g.drawText ("-" + mmss (remain), juce::Rectangle<float> (ctr.x - 50, ctr.y + 1, 100, 16), juce::Justification::centred);
-    juce::String title = t->title.isNotEmpty() ? t->title : t->file.getFileNameWithoutExtension();
-    txt (g, ctr.x - 46, ctr.y + 17, 92, 10, title, 6.5f, cPrint, juce::Justification::centred, false);
-    juce::String flags;
-    if (d.syncMaster.load()) flags << "MASTER ";
-    if (d.sync.load()) flags << "SYNC ";
-    if (d.keylock.load()) flags << "MT ";
-    if (d.slip.load()) flags << "SLIP";
-    txtC (g, ctr.x, ctr.y + 36, flags.trim(), 6, d.syncMaster.load() ? cOrange : cBlue);
-    if (d.looping.load()) txtC (g, ctr.x, ctr.y + 46, "LOOP", 6.5f, cOrange);
 }
 
 void ControllerSkin::drawMeters (juce::Graphics& g)
