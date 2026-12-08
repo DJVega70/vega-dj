@@ -204,7 +204,16 @@ void Ddj1000::handleDeckNote (int n, int note, bool on)
         case 0x3D: if (on) d.post (C::memoryStore); break;
         case 0x3E: if (on) d.post (C::memoryDelete); break;
         case 0x36: case 0x67: d.jogTouch.store (on); break;
-        case 0x72: activeDeck[(size_t) (n % 2)].store (on ? n : (n < 2 ? n + 2 : n - 2)); break;   // ON for the deck it switched to / OFF for the one it left
+        case 0x72:
+        {
+            // The DDJ reports DECK SELECT as ON for the deck it switched to; an OFF on its own means it left that deck.
+            // The OFF that follows a press (the button being released) must not switch back.
+            const auto side = (size_t) (n % 2);
+            const auto now = juce::Time::getMillisecondCounter();
+            if (on) { activeDeck[side].store (n); lastDeckSelectOn[side] = now; }
+            else if (now - lastDeckSelectOn[side] > 800 && activeDeck[side].load() == n) activeDeck[side].store (n < 2 ? n + 2 : n - 2);
+            break;
+        }
         case 0x54: if (on) chn.cue.store (! chn.cue.load()); break;
         case 0x16: if (on) chn.xf.store (0); break;
         case 0x1D: if (on) chn.xf.store (1); break;

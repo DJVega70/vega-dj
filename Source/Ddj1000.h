@@ -53,5 +53,6 @@ private:
     int msb[16][128] {};
     std::map<int, int> ledCache;
     int tick = 0;
+    std::array<juce::uint32, 2> lastDeckSelectOn {};
     std::recursive_mutex io;                         // MIDI out + cache: connect (UI thread) vs feedback thread
 };
