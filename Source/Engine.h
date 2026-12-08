@@ -63,6 +63,10 @@ public:
     juce::StringArray cueDeviceNames();
     juce::AudioIODeviceType* cueDeviceType();
     CueOut cueOut;
+    /** "Use the Windows default output": follow whatever is picked in the Windows sound menu (shared-mode types only). */
+    std::atomic<bool> followDefault { false };
+    /** Message thread, every second or two: switches to the system default output if it changed. Returns the new name or empty. */
+    juce::String followSystemDefault();
     std::unique_ptr<juce::XmlElement> preferredSetup;   // what the user chose (kept while we play on the fallback)
     juce::String fallbackDevice;                         // the fallback output we opened
     /** Message thread: try the user's device again (e.g. the DDJ was just plugged in). True when it's open now. */

@@ -719,3 +719,22 @@ juce::String Engine::setCueDevice (const juce::String& name)
     routing.store (0);
     return cueOut.open (*t, name, sampleRate > 0 ? sampleRate : 48000.0);
 }
+
+juce::String Engine::followSystemDefault()
+{
+    if (! followDefault.load()) return {};
+    auto* type = deviceManager.getCurrentDeviceTypeObject();
+    if (type == nullptr || type->getTypeName().containsIgnoreCase ("ASIO")) return {};
+    type->scanForDevices();
+    const auto names = type->getDeviceNames (false);
+    const int def = type->getDefaultDeviceIndex (false);
+    if (! juce::isPositiveAndBelow (def, names.size())) return {};
+    const auto want = names[def];
+    auto setup = deviceManager.getAudioDeviceSetup();
+    if (setup.outputDeviceName == want) return {};
+    if (cueOut.isOpen() && cueOut.deviceName() == want) return {};   // that one is the headphones device
+    setup.outputDeviceName = want;
+    setup.useDefaultOutputChannels = true;
+    if (deviceManager.setAudioDeviceSetup (setup, true).isNotEmpty()) return {};
+    return want;
+}
