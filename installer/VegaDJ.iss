@@ -13,16 +13,24 @@
 #ifndef OutName
   #define OutName "VegaProductions-DJ-Setup"
 #endif
-#define Product "Vega Productions DJ"
+#ifdef Edition
+  #define Product "Vega DJ Controller"
+  #define AppGuid "{{8A1F4C2E-6B3D-4E7A-9F15-2C6D8B0E4A71}"
+  #define InstallDir "{autopf}\Vega Productions\DJ Controller"
+#else
+  #define Product "Vega Productions DJ"
+  #define AppGuid "{{3E9B7C51-2A4D-4F86-9C1E-7D5A2B8F4C60}"
+  #define InstallDir "{autopf}\Vega Productions\DJ"
+#endif
 #define ExeName Product + ".exe"
 
 [Setup]
-AppId={{3E9B7C51-2A4D-4F86-9C1E-7D5A2B8F4C60}
+AppId={#AppGuid}
 AppName={#Product}
 AppVersion={#AppVersion}
 AppVerName={#Product} {#AppVersion}
 AppPublisher=Vega Productions
-DefaultDirName={autopf}\Vega Productions\DJ
+DefaultDirName={#InstallDir}
 DefaultGroupName=Vega Productions
 DisableProgramGroupPage=yes
 LicenseFile={#SrcDir}\LICENSE

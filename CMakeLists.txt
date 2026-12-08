@@ -93,6 +93,7 @@ juce_add_gui_app(VegaDJ
 
 target_sources(VegaDJ PRIVATE
     Source/Main.cpp
+    Source/WinPerf.cpp
     Source/Analysis.cpp
     Source/Deck.cpp
     Source/Effects.cpp
@@ -185,7 +186,7 @@ endif()
 
 function(vega_stem_helper target lib)
     juce_add_console_app(${target} PRODUCT_NAME "${target}")
-    target_sources(${target} PRIVATE Source/StemHelper.cpp Source/StemSeparator.cpp)
+    target_sources(${target} PRIVATE Source/StemHelper.cpp Source/StemSeparator.cpp Source/WinPerf.cpp)
     target_compile_definitions(${target} PRIVATE JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_link_libraries(${target} PRIVATE ${lib} juce::juce_audio_formats juce::juce_core)
     if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -204,7 +205,7 @@ endif()
 option(VEGA_TESTS "Build the engine self-test" OFF)
 if (VEGA_TESTS)
     juce_add_console_app(VegaDJTest PRODUCT_NAME "VegaDJTest")
-    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Library.cpp Source/UsbExport.cpp Source/Quality.cpp Source/LibraryTools.cpp Source/MixMarkers.cpp Source/Stems.cpp Source/StemSeparator.cpp)
+    target_sources(VegaDJTest PRIVATE tests/EngineTest.cpp Source/WinPerf.cpp Source/Analysis.cpp Source/Deck.cpp Source/Effects.cpp Source/Engine.cpp Source/Looper.cpp Source/VstRack.cpp Source/Library.cpp Source/UsbExport.cpp Source/Quality.cpp Source/LibraryTools.cpp Source/MixMarkers.cpp Source/Stems.cpp Source/StemSeparator.cpp)
     target_compile_definitions(VegaDJTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_FLAC=1)
     target_link_libraries(VegaDJTest PRIVATE VegaFonts rubberband_single vega_link vega_demucs juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats
                           juce::juce_dsp juce::juce_audio_processors juce::juce_cryptography juce::juce_recommended_config_flags)

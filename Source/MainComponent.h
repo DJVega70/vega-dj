@@ -79,7 +79,7 @@ private:
     bool skinMode = false;
     ui::Key twoDecks { "2 DECKS", Theme::accent }, fourDecks { "4 DECKS", Theme::accent }, rec { "REC", Theme::red }, settings { "SETTINGS", Theme::accent },
             libraryBig { "LIBRARY", Theme::accent }, mixerKey { "MIXER", Theme::accent }, detachKey { "DETACH", Theme::accent }, phraseKey { "PHRASE SYNC", Theme::green }, automixKey { "AUTOMIX", Theme::green }, fusionKey { "XF FUSION", Theme::green }, fxStemKey { "FX: WHOLE", Theme::accent }, linkKey { "LINK", Theme::green }, vstKey { "VST FX", Theme::accent };
-    juce::ThreadPool pool { 2 };
+    juce::ThreadPool pool { juce::ThreadPoolOptions{}.withNumberOfThreads (2).withDesiredThreadPriority (juce::Thread::Priority::low) };   // analysis never beats the audio
     juce::VBlankAttachment vblank;
     int deckCount = 2;
     bool bigLibrary = false, showMixer = false;

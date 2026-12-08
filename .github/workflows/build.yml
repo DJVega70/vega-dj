@@ -85,6 +85,11 @@ jobs:
           Copy-Item "build/VegaDJ_artefacts/Release/VegaUsbExport.exe" dist/
           Copy-Item README.md, LICENSE, THIRD_PARTY.md dist/
           Compress-Archive -Path dist/* -DestinationPath VegaProductions-DJ-Windows.zip
+          # stand-alone CONTROLLER-skin edition: the same program under its own name (own settings, laptop defaults)
+          New-Item -ItemType Directory -Force dist-controller | Out-Null
+          Copy-Item dist/* dist-controller/
+          Rename-Item "dist-controller/Vega Productions DJ.exe" "Vega DJ Controller.exe"
+          Compress-Archive -Path dist-controller/* -DestinationPath VegaDJ-Controller-Windows.zip
       - name: Build the installer (Inno Setup)
         shell: pwsh
         run: |
@@ -94,12 +99,17 @@ jobs:
           & $iscc "/DAppVersion=$ver.${{ github.run_number }}" "/DSrcDir=$PWD\dist" installer\VegaDJ.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "installer-out\VegaProductions-DJ-Setup.exe" .
+          & $iscc "/DAppVersion=$ver.${{ github.run_number }}" "/DSrcDir=$PWD\dist-controller" "/DEdition=Controller" "/DOutName=VegaDJ-Controller-Setup" installer\VegaDJ.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "installer-out\VegaDJ-Controller-Setup.exe" .
       - uses: actions/upload-artifact@v4
         with:
           name: VegaProductions-DJ-Windows
           path: |
             VegaProductions-DJ-Windows.zip
             VegaProductions-DJ-Setup.exe
+            VegaDJ-Controller-Windows.zip
+            VegaDJ-Controller-Setup.exe
 
   windows-arm64:
     name: Windows app (ARM64 / Snapdragon)
@@ -244,6 +254,7 @@ jobs:
             **Vega Productions DJ** - DJ software built for the Pioneer DDJ-1000.
             **Install (recommended):** download `VegaProductions-DJ-Setup.exe` and run it. Running a newer Setup updates your install.
             **Portable:** `VegaProductions-DJ-Windows.zip`, unzip anywhere and run `Vega Productions DJ.exe`.
+            **Vega DJ Controller (stand-alone CONTROLLER skin, tuned for laptops):** `VegaDJ-Controller-Setup.exe` or `VegaDJ-Controller-Windows.zip`.
             **Snapdragon / ARM laptops (e.g. Galaxy Book4 Edge, Surface Pro X / 11):** use `VegaProductions-DJ-Setup-ARM64.exe` (or the `-ARM64.zip`). Pioneer has no DDJ-1000 audio driver for ARM, so sound plays through the computer's output; the DDJ's controls work.
             **Mac (Apple silicon: M-series, MacBook Neo):** download `VegaProductions-DJ-Mac.dmg`, drag the app to Applications. It isn't notarized yet: the first time, open it, then go to System Settings > Privacy & Security and click Open Anyway. No Pioneer driver needed on Mac.
             Windows: install Pioneer's DDJ-1000 driver first, plug the controller in, then start the app: it picks the DDJ-1000's ASIO driver by itself.

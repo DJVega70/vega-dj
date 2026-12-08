@@ -1,3 +1,4 @@
+#include "WinPerf.h"
 #include "Engine.h"
 
 Engine::Engine()
@@ -193,6 +194,7 @@ void Engine::renderStage (int k)
 void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                                const juce::AudioIODeviceCallbackContext&)
 {
+    winperf::proAudioThread();
     juce::AudioProcessLoadMeasurer::ScopedTimer timer (load, n);
     stageOuts = numOut;
     // mic inputs -> ring (engine rate: every 2^f-th sample of an oversampled device; speech has nothing up there)

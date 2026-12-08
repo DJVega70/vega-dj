@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "WinPerf.h"
 
 #if JUCE_WINDOWS
 extern "C" __declspec(dllimport) unsigned int __stdcall SetErrorMode (unsigned int);
@@ -40,6 +41,7 @@ public:
             quit();
             return;
         }
+        winperf::boostProcess();   // P-cores, no power throttling: steady audio on laptops
         window = std::make_unique<MainWindow>();
     }
     void shutdown() override { window.reset(); }
@@ -47,7 +49,7 @@ public:
 
     struct MainWindow : juce::DocumentWindow
     {
-        MainWindow() : juce::DocumentWindow ("Vega Productions DJ", Theme::bg, juce::DocumentWindow::allButtons)
+        MainWindow() : juce::DocumentWindow (edition::name(), Theme::bg, juce::DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
@@ -55,7 +57,7 @@ public:
             setResizeLimits (1200, 760, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
             if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-                if (d->userArea.getHeight() < getHeight() + 40) setFullScreen (true);
+                if (edition::controller() || d->userArea.getHeight() < getHeight() + 40) setFullScreen (true);   // the controller edition opens maximised
             setVisible (true);
         }
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }

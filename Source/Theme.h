@@ -9,6 +9,19 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "BinaryData.h"
 
+/** "Vega DJ Controller": the same program started as "Vega DJ Controller.exe" (or with --controller) runs as a
+    stand-alone CONTROLLER-skin edition tuned for laptops: always the skin, its own settings, light defaults. */
+namespace edition
+{
+    inline bool controller()
+    {
+        static const bool c = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFileName().containsIgnoreCase ("Controller")
+                              || juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--controller");
+        return c;
+    }
+    inline juce::String name() { return controller() ? "Vega DJ Controller" : "Vega Productions DJ"; }
+}
+
 namespace Theme
 {
     // canvas

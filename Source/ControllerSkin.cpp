@@ -815,6 +815,7 @@ void ControllerSkin::frame()
     ++frameCount;
     if (std::getenv ("VEGA_SKIN_DEBUG") != nullptr && frameCount % 120 == 0) std::fprintf (stderr, "fps %.1f\n", 120.0 / (juce::Time::getMillisecondCounterHiRes() * 0.001 - fpsMark)), fpsMark = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (lastFrameTime > 0 && now - lastFrameTime < 0.0145) return;   // cap at ~60 fps on 90/120 Hz screens
     const double dt = lastFrameTime > 0 ? juce::jlimit (0.0, 0.1, now - lastFrameTime) : 0.0;
     lastFrameTime = now;
 

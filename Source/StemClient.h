@@ -35,7 +35,7 @@ struct StemClient
         StemSeparator::Result r; crashed = cancelled = false;
         if (! exe.existsAsFile()) { r.error = "The stem separation engine is missing:\n" + exe.getFullPathName() + "\n\nPlease reinstall Vega Productions DJ."; return r; }
         juce::ChildProcess cp;
-        const int threads = juce::jmax (1, juce::SystemStats::getNumCpus() / 2);      // leave CPU for the audio
+        const int threads = juce::jlimit (1, 4, juce::SystemStats::getNumCpus() / 4);   // leave plenty of CPU for the audio (laptops)
         if (! cp.start (juce::StringArray { exe.getFullPathName(), m == StemSeparator::Model::sixStems ? "6" : "4", source.getFullPathName(), outDir.getFullPathName(), juce::String (threads) },
                         juce::ChildProcess::wantStdOut))
         { r.error = "Couldn't start the stem separation engine (" + exe.getFileName() + ")."; return r; }

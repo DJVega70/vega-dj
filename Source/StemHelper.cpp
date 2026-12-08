@@ -1,3 +1,4 @@
+#include "WinPerf.h"
 // VegaStemHelper: runs Demucs stem separation in its own process for the DAW.
 //   VegaStemHelper <4|6> <audio file> <output folder> [threads]
 //   VegaStemHelper --selftest <model file> [threads]
@@ -67,6 +68,7 @@ int wmain (int argc, wchar_t** argv)     // wide arguments: file names with acce
 #else
 int main (int argc, char** argv)
 {
+    winperf::backgroundProcess();   // never compete with the DJ app's audio
     if (nice (10) == -1) {}
     juce::StringArray a; for (int i = 1; i < argc; ++i) a.add (juce::String::fromUTF8 (argv[i]));
     try { return run (a); } catch (const std::exception& e) { say ("ERROR " + juce::String (e.what())); return 4; }

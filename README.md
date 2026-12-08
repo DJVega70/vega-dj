@@ -108,6 +108,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.
 - Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
 
+**Vega DJ Controller (stand-alone edition for laptops)**
+- `VegaDJ-Controller-Setup.exe` installs "Vega DJ Controller" next to (not over) Vega Productions DJ: the same engine, always the CONTROLLER skin, opens maximised, its own settings.
+- Laptop defaults: lighter key lock (High-quality key lock off), stems only when you ask (no automatic separation while you play), the skin capped at 60 fps on 90/120 Hz screens.
+- Both editions now run steadier on Intel 12th-gen+ laptops (P-cores + E-cores): the app opts out of Windows power throttling, the audio thread is registered as "Pro Audio" (MMCSS), track analysis runs at low priority, and stem separation runs below normal priority on at most 4 threads, so it can't starve the audio.
+
 **Snapdragon / ARM Windows laptops** (Galaxy Book4 Edge, Surface Pro 11, ...)
 - Install `VegaProductions-DJ-Setup-ARM64.exe`: the app runs natively there (full speed).
 - Pioneer has no DDJ-1000 audio driver for ARM Windows: the DDJ's controls work (MIDI), but its sound card doesn't - the music plays through the laptop's own output. For headphone cueing on a 2-output device choose **Split mono** in Settings > Output routing.

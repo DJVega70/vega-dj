@@ -235,7 +235,7 @@ MainComponent::MainComponent()
 {
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
     juce::PropertiesFile::Options o;
-    o.applicationName = "Vega Productions DJ";
+    o.applicationName = edition::name();   // the controller edition keeps its own settings
     o.filenameSuffix = ".settings";
     o.folderName = "Vega Productions";
     o.osxLibrarySubFolder = "Application Support";
@@ -267,9 +267,9 @@ MainComponent::MainComponent()
     }
 
     stems.addChangeListener (this);
-    autoStems = p->getBoolValue ("autoStems", true);
+    autoStems = p->getBoolValue ("autoStems", ! edition::controller());   // laptops: separate stems only when asked
     analysis::fluidBeatgrids.store (p->getBoolValue ("fluidGrids", true));
-    Deck::highQualityStretch.store (p->getBoolValue ("hqStretch", true));
+    Deck::highQualityStretch.store (p->getBoolValue ("hqStretch", ! edition::controller()));   // laptops: the lighter key lock unless chosen
     for (auto& d : engine.decks) d->preTrigger.store (p->getIntValue ("preTrigger", 0));
     library.analyseFormats = &engine.formats;
     if (! library.isScanning()) library.analyseAll (engine.formats);
@@ -370,8 +370,8 @@ MainComponent::MainComponent()
     vstKey.isOn = [this] { return vstRack.anyOn(); };
     vstKey.onDown = [this] { openVstRack(); };
     skinKey.isOn = [this] { return skinMode; };
-    skinKey.onDown = [this] { skinMode = ! skinMode; props.getUserSettings()->setValue ("skinController", skinMode); if (skinMode) bigLibrary = false; resized(); };
-    skinMode = p->getBoolValue ("skinController", false);
+    skinKey.onDown = [this] { if (edition::controller()) return; skinMode = ! skinMode; props.getUserSettings()->setValue ("skinController", skinMode); if (skinMode) bigLibrary = false; resized(); };
+    skinMode = edition::controller() || p->getBoolValue ("skinController", false);
     for (auto* k : { &twoDecks, &fourDecks, &rec, &settings, &libraryBig, &mixerKey, &detachKey, &phraseKey, &automixKey, &fusionKey, &fxStemKey, &linkKey, &vstKey, &skinKey }) { k->fontH = 10.0f; addAndMakeVisible (*k); }
 
     showMixer = p->getBoolValue ("showMixer2", true);
@@ -1260,7 +1260,7 @@ void MainComponent::resized()
         detachKey.setBounds (t.removeFromRight (60)); t.removeFromRight (4);
         libraryBig.setBounds (t.removeFromRight (62)); t.removeFromRight (4);
         mixerKey.setBounds (t.removeFromRight (54)); t.removeFromRight (4);
-        skinKey.setBounds (t.removeFromRight (84)); t.removeFromRight (12);
+        if (edition::controller()) skinKey.setVisible (false); else { skinKey.setBounds (t.removeFromRight (84)); t.removeFromRight (12); }
         fourDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (3);
         twoDecks.setBounds (t.removeFromRight (58)); t.removeFromRight (12);
         phraseKey.setBounds (t.removeFromRight (90)); t.removeFromRight (4);
