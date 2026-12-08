@@ -27,6 +27,9 @@ else()
 endif()
 add_library(rubberband_single STATIC ${rubberband_SOURCE_DIR}/single/RubberBandSingle.cpp)
 target_include_directories(rubberband_single PUBLIC ${rubberband_SOURCE_DIR})
+if (APPLE)
+    target_link_libraries(rubberband_single PUBLIC "-framework Accelerate")
+endif()
 if (MSVC)
     target_compile_definitions(rubberband_single PRIVATE _USE_MATH_DEFINES NOMINMAX)
 endif()
@@ -84,7 +87,9 @@ juce_add_gui_app(VegaDJ
     BUNDLE_ID com.vegaproductions.dj
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/VegaDJ-icon.png"
     NEEDS_CURL FALSE
-    NEEDS_WEB_BROWSER FALSE)
+    NEEDS_WEB_BROWSER FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Vega Productions DJ uses audio inputs for recording mixes and the DDJ-1000's inputs.")
 
 target_sources(VegaDJ PRIVATE
     Source/Main.cpp

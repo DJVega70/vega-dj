@@ -164,9 +164,64 @@ jobs:
             VegaProductions-DJ-Windows-ARM64.zip
             VegaProductions-DJ-Setup-ARM64.exe
 
+  mac:
+    name: macOS app (Apple silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DVEGA_TEST_PLUGIN=ON
+      - name: Build
+        run: cmake --build build --target VegaDJ --parallel 4
+      - name: Check the bundle has its helpers
+        run: |
+          APP="build/VegaDJ_artefacts/Release/Vega Productions DJ.app"
+          ls -la "$APP/Contents/MacOS"
+          test -x "$APP/Contents/MacOS/VegaStemHelper"
+          test -x "$APP/Contents/MacOS/VegaUsbExport"
+      - name: Sign (ad-hoc) so Apple silicon will run it
+        run: |
+          APP="build/VegaDJ_artefacts/Release/Vega Productions DJ.app"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+      - name: USB export helper check
+        run: |
+          H="build/VegaDJ_artefacts/Release/Vega Productions DJ.app/Contents/MacOS/VegaUsbExport"
+          mkdir -p usbtest && echo '{"root":"usbtest","mode":"fresh","tracks":[],"playlists":[{"name":"Empty","tracks":[]}]}' > m.json
+          "$H" export m.json
+          "$H" verify usbtest
+      - name: VST3 scan check
+        continue-on-error: true
+        run: |
+          cmake --build build --target VegaTestGain_VST3 --parallel 4
+          mkdir -p "plugtest/My Plugins" && cp -R "build/VegaTestGain_artefacts/Release/VST3/Vega Test Gain.vst3" "plugtest/My Plugins/"
+          "build/VegaDJ_artefacts/Release/Vega Productions DJ.app/Contents/MacOS/Vega Productions DJ" --vega-scan-selftest "$PWD/plugtest/My Plugins" "$PWD/scan report.txt" || true
+          for i in $(seq 1 60); do [ -f "scan report.txt" ] && break; sleep 2; done
+          cat "scan report.txt"
+          grep -q "^Vega Test Gain" "scan report.txt"
+      - name: Stem helper self-test (real model)
+        continue-on-error: true
+        run: |
+          curl -fL --retry 3 -o htdemucs-4s.bin "https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-4s-f16.bin" || exit 0
+          code=0; "build/VegaDJ_artefacts/Release/Vega Productions DJ.app/Contents/MacOS/VegaStemHelper" --selftest htdemucs-4s.bin 2 > helper.log || code=$?
+          grep -v '^PROGRESS' helper.log | tail -3; echo "exit code $code"; grep -q '^DONE' helper.log
+      - name: Package (.dmg and .zip)
+        run: |
+          APP="build/VegaDJ_artefacts/Release/Vega Productions DJ.app"
+          mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+          cp README.md LICENSE THIRD_PARTY.md dmg/
+          hdiutil create -volname "Vega Productions DJ" -srcfolder dmg -ov -format UDZO VegaProductions-DJ-Mac.dmg
+          ditto -c -k --keepParent "$APP" VegaProductions-DJ-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VegaProductions-DJ-Mac
+          path: |
+            VegaProductions-DJ-Mac.dmg
+            VegaProductions-DJ-Mac.zip
+
   release:
     name: Publish release
-    needs: [test, windows, windows-arm64]
+    needs: [test, windows, windows-arm64, mac]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -178,7 +233,7 @@ jobs:
       - name: Collect files
         run: |
           mkdir out
-          find dist \( -name '*.zip' -o -name '*Setup*.exe' \) -exec cp {} out/ \;
+          find dist \( -name '*.zip' -o -name '*.dmg' -o -name '*Setup*.exe' \) -exec cp {} out/ \;
           ls -la out
       - uses: softprops/action-gh-release@v2
         with:
@@ -190,7 +245,9 @@ jobs:
             **Install (recommended):** download `VegaProductions-DJ-Setup.exe` and run it. Running a newer Setup updates your install.
             **Portable:** `VegaProductions-DJ-Windows.zip`, unzip anywhere and run `Vega Productions DJ.exe`.
             **Snapdragon / ARM laptops (e.g. Galaxy Book4 Edge, Surface Pro X / 11):** use `VegaProductions-DJ-Setup-ARM64.exe` (or the `-ARM64.zip`). Pioneer has no DDJ-1000 audio driver for ARM, so sound plays through the computer's output; the DDJ's controls work.
-            Install Pioneer's DDJ-1000 driver first, plug the controller in, then start the app: it picks the DDJ-1000's ASIO driver by itself.
+            **Mac (Apple silicon: M-series, MacBook Neo):** download `VegaProductions-DJ-Mac.dmg`, drag the app to Applications. It isn't notarized yet: the first time, open it, then go to System Settings > Privacy & Security and click Open Anyway. No Pioneer driver needed on Mac.
+            Windows: install Pioneer's DDJ-1000 driver first, plug the controller in, then start the app: it picks the DDJ-1000's ASIO driver by itself.
           files: |
             out/*.zip
             out/*.exe
+            out/*.dmg

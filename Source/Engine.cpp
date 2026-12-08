@@ -68,7 +68,11 @@ void Engine::start (const juce::XmlElement* saved)
             }
             return false;
         };
+       #if JUCE_MAC
+        tryType ("CoreAudio");   // macOS: the DDJ-1000 is class compliant, no Pioneer driver needed
+       #else
         if (! tryType ("ASIO")) tryType ("Windows Audio");
+       #endif
     }
 
     // nothing open (DDJ driver missing or busy): play through the computer's own output so there is always sound

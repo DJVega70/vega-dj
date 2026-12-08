@@ -192,7 +192,11 @@ namespace
                 if (const int f = engine.oversampleLog2.load(); f > 0)
                     txt += "   |   Mixing at " + juce::String (engine.getSampleRate() / 1000.0, 1) + " kHz, sent to the device at "
                          + juce::String (dev->getCurrentSampleRate() / 1000.0, 1) + " kHz (x" + juce::String (1 << f) + ")";
+               #if JUCE_MAC
+                else if (! dev->getName().containsIgnoreCase ("DDJ")) { txt += "   |   Tip: choose CoreAudio > DDJ-1000"; }
+               #else
                 else if (! dev->getName().containsIgnoreCase ("DDJ")) { txt += "   |   Tip: choose ASIO > Pioneer DDJ-1000"; }
+               #endif
             }
             else { txt = "No audio device open"; c = Theme::red; }
             g.setColour (c);
@@ -251,8 +255,13 @@ MainComponent::MainComponent()
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Playing through this computer's speakers",
                 note + "\n\nThe DDJ-1000's controls still work. For its own sound card (MASTER out + headphone cue), the Pioneer driver has to load: "
+               #if JUCE_MAC
+                "close rekordbox / other DJ apps, re-plug the DDJ, then pick CoreAudio > DDJ-1000 in SETTINGS.\n\n"
+                "If it still won't open, the DDJ may be in use by another app. "
+               #else
                 "close rekordbox / FL Studio, re-plug the DDJ, then pick DDJ-1000 ASIO in SETTINGS.\n\n"
                 "On Snapdragon (ARM) laptops Pioneer has no DDJ-1000 audio driver - the sound stays on the computer's output. "
+               #endif
                 "To cue in headphones there, choose \"Split mono\" in SETTINGS > Output routing (cue in the left ear, master in the right).");
         });
     }
