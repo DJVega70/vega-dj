@@ -25,6 +25,30 @@ namespace
             routing.setSelectedId (engine.routing.load() + 1, juce::dontSendNotification);
             routing.onChange = [this] { engine.routing.store (routing.getSelectedId() - 1); props.setValue ("routing", engine.routing.load()); };
 
+            // headphones (cue) on a second sound device, e.g. master on a MiniFuse 2 + cue on the laptop's headphone jack
+            cueDev.addItem ("Headphones: same device as the master (outputs 3/4, or Split mono)", 1);
+            {
+                const auto names = engine.cueDeviceNames();
+                for (int i = 0; i < names.size(); ++i) cueDev.addItem ("Headphones on: " + names[i], i + 2);
+                const auto cur = engine.cueOut.isOpen() ? engine.cueOut.deviceName() : juce::String();
+                cueDev.setSelectedId (cur.isEmpty() ? 1 : names.indexOf (cur) + 2, juce::dontSendNotification);
+            }
+            cueDev.onChange = [this]
+            {
+                const auto name = cueDev.getSelectedId() <= 1 ? juce::String() : cueDev.getText().fromFirstOccurrenceOf ("Headphones on: ", false, false);
+                const auto err = engine.setCueDevice (name);
+                if (err.isNotEmpty())
+                {
+                    cueDev.setSelectedId (1, juce::dontSendNotification);
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Headphones device", err);
+                    props.setValue ("cueDevice", juce::String());
+                    return;
+                }
+                props.setValue ("cueDevice", name);
+                if (name.isNotEmpty()) { routing.setSelectedId (1, juce::dontSendNotification); props.setValue ("routing", 0); }
+            };
+            addAndMakeVisible (cueDev);
+
             for (int v : { 512, 720, 1024, 2048 }) jog.addItem (juce::String (v) + " ticks per turn", v);
             jog.setSelectedId ((int) engine.decks[0]->jogTicksPerRev.load(), juce::dontSendNotification);
             jog.onChange = [this]
@@ -86,8 +110,9 @@ namespace
             devices.setBounds (audioCard.getX() + 6, audioCard.getY() + titleH + 4, audioCard.getWidth() - 12, devices.getHeight());
             y = audioCard.getBottom() + cardGap;
 
-            routingCard = { pad, y, w - 2 * pad, titleH + 44 };
+            routingCard = { pad, y, w - 2 * pad, titleH + 80 };
             routing.setBounds (routingCard.reduced (14, 0).withTop (routingCard.getY() + titleH + 4).withHeight (28));
+            cueDev.setBounds (routingCard.reduced (14, 0).withTop (routingCard.getY() + titleH + 40).withHeight (28));
             y = routingCard.getBottom() + cardGap;
 
             const int half = (w - 2 * pad - cardGap) / 2;
@@ -213,7 +238,7 @@ namespace
         juce::PropertiesFile& props;
         Ddj1000& ctl;
         juce::AudioDeviceSelectorComponent devices;
-        juce::ComboBox routing, jog, curve;
+        juce::ComboBox routing, jog, curve, cueDev;
         ui::Key done { "DONE", Theme::accent };
         juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard, stemsCard;
         StemManager& stems;
@@ -247,6 +272,8 @@ MainComponent::MainComponent()
     for (auto& d : engine.decks) d->jogTicksPerRev.store ((float) p->getIntValue ("jogTicks", 1024));
     auto saved = p->getXmlValue ("audioDevice");
     engine.start (saved.get());
+    if (auto cueName = p->getValue ("cueDevice"); cueName.isNotEmpty())
+        if (engine.setCueDevice (cueName).isNotEmpty()) engine.cueOut.close();   // that device isn't here today: cue goes with the master
     if (engine.fallbackNote.isNotEmpty())
     {
         // e.g. the DDJ-1000 driver is busy, unplugged, or not available for this PC (Windows on ARM)

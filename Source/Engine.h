@@ -3,6 +3,7 @@
 #include "Looper.h"
 #include "LinkSync.h"
 #include "VstRack.h"
+#include "CueOut.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -57,6 +58,11 @@ public:
     /** Set by start() when the chosen device (e.g. the DDJ-1000 ASIO driver) couldn't be opened and the app fell back
         to the computer's own sound output. Empty when the first choice worked. */
     juce::String fallbackNote;
+    /** Headphones (cue) on a second sound device; empty name = off (cue goes with the master device). */
+    juce::String setCueDevice (const juce::String& deviceName);
+    juce::StringArray cueDeviceNames();
+    juce::AudioIODeviceType* cueDeviceType();
+    CueOut cueOut;
     std::unique_ptr<juce::XmlElement> preferredSetup;   // what the user chose (kept while we play on the fallback)
     juce::String fallbackDevice;                         // the fallback output we opened
     /** Message thread: try the user's device again (e.g. the DDJ was just plugged in). True when it's open now. */

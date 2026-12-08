@@ -11,6 +11,7 @@
 #include "../Source/LibraryTools.h"
 #include "../Source/Quality.h"
 #include "../Source/MixMarkers.h"
+#include "../Source/CueOut.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -1103,6 +1104,45 @@ int main (int argc, char** argv)
         }
         dir.deleteRecursively();
         src.deleteFile();
+    }
+
+    std::cout << "Headphones on a second device" << std::endl;
+    for (double drift : { 1.0005, 0.9995 })
+    {
+        // master device 48 kHz / 512 blocks, headphone device 44.1 kHz / 441 blocks whose clock runs 0.05 % off
+        CueOut cue;
+        cue.setSourceRate (48000.0);
+        const double f = 1000.0, inRate = 48000.0, outRate = 44100.0 * drift;
+        std::vector<float> a (512), b (512), ol (441), or_ (441);
+        double tIn = 0, tOut = 0, ph = 0;
+        long long produced = 0;
+        float prev = 0, worstJump = 0;
+        int pulls = 0;
+        while (tOut < 30.0)
+        {
+            if (tIn <= tOut + 0.002)
+            {
+                for (int i = 0; i < 512; ++i) { a[(size_t) i] = b[(size_t) i] = 0.5f * (float) std::sin (ph); ph += 2 * juce::MathConstants<double>::pi * f / inRate; }
+                cue.push (a.data(), b.data(), 512);
+                tIn += 512 / inRate;
+            }
+            else
+            {
+                cue.pull (ol.data(), or_.data(), 441, outRate / drift * 1.0);   // the device reports its nominal rate
+                tOut += 441 / outRate;
+                ++pulls;
+                for (int i = 0; i < 441; ++i)
+                {
+                    if (pulls > 50) worstJump = std::max (worstJump, std::abs (ol[(size_t) i] - prev));
+                    prev = ol[(size_t) i];
+                }
+                produced += 441;
+            }
+        }
+        const float maxStep = (float) (0.5 * 2 * juce::MathConstants<double>::pi * f / 44100.0) * 1.15f;
+        check (cue.underruns.load() <= 1 && cue.overruns.load() == 0 && worstJump < maxStep,
+               "cue device: 30 s with " + juce::String ((drift - 1) * 100, 2) + "% clock drift, no gaps or clicks (underruns "
+               + juce::String (cue.underruns.load()) + ", overruns " + juce::String (cue.overruns.load()) + ", worst step " + juce::String (worstJump, 4) + " / " + juce::String (maxStep, 4) + ")");
     }
 
     std::cout << "Mix markers" << std::endl;

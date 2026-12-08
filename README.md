@@ -108,6 +108,11 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.
 - Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
 
+**Headphones on a second sound device** (Settings > Output routing, second box)
+- For 2-output interfaces like the Arturia MiniFuse 2: master on the interface (speakers), cue on another device - e.g. the laptop's own headphone jack. Choose "Headphones on: <device>".
+- The two devices run on separate clocks; Vega resamples the cue with a drift-tracking ratio, so it stays click-free (about 10-20 ms extra delay on the headphones only, the master is untouched).
+- Works with Windows Audio devices (an ASIO master driver can be combined with a Windows Audio headphone device). Remembered between sessions; if that device isn't plugged in, the cue goes back to the master device.
+
 **DDJ-1000 without Pioneer's driver (direct USB, experimental - step 1: test)**
 For computers where Pioneer's driver can't install (Windows on ARM / Snapdragon, e.g. Galaxy Book4 Edge). Based on the Linux driver work for the DDJ-1000 (6 channels out, 12 in, 44.1 kHz).
 1. Download `VegaDdjUsbProbe-ARM64.exe` (Snapdragon) or `VegaDdjUsbProbe.exe` (Intel/AMD) from the release.

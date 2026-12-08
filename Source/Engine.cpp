@@ -36,6 +36,7 @@ void Engine::NullDriver::run()
 
 Engine::~Engine()
 {
+    cueOut.close();
     nullDriver.stopThread (2000);
     shutdown();
     writerThread.stopThread (2000);
@@ -155,6 +156,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     hardwareHeadphones.store (dev->getName().containsIgnoreCase ("DDJ-1000") || dev->getName().containsIgnoreCase ("DDJ1000"));
     xrunBase = dev->getXRunCount(); dropouts.store (0);
     numInputs.store (dev->getActiveInputChannels().countNumberOfSetBits());
+    cueOut.setSourceRate (dev->getCurrentSampleRate());
     micWrite = micRead = micAvail = 0;
     micLowF.reset(); micHiF.reset(); micLowSet = micHiSet = -1;
     outLatency.store ((dev->getOutputLatencyInSamples() + dev->getCurrentBufferSizeSamples()) / devRate
@@ -224,6 +226,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
                 juce::FloatVectorOperations::copyWithMultiply (out[ch] + dstStart, src.getReadPointer (ch - 4, srcStart), boothVol.load(), k);
             else juce::FloatVectorOperations::clear (out[ch] + dstStart, k);
         }
+        if (cueOut.isOpen()) cueOut.push (src.getReadPointer (2, srcStart), src.getReadPointer (3, srcStart), k);   // headphones on a 2nd device
     };
 
     if (oversampler == nullptr)
@@ -683,4 +686,36 @@ bool Engine::retryPreferred()
     deviceManager.setCurrentAudioDeviceType (backupType, true);
     deviceManager.setAudioDeviceSetup (backup, true);
     return false;
+}
+
+juce::StringArray Engine::cueDeviceNames()
+{
+    juce::StringArray names;
+    if (auto* t = cueDeviceType())
+    {
+        t->scanForDevices();
+        names = t->getDeviceNames (false);
+    }
+    return names;
+}
+
+juce::AudioIODeviceType* Engine::cueDeviceType()
+{
+    // a second device has to be a shared-mode type (ASIO drivers are one per program)
+    for (const char* want : { "Windows Audio", "CoreAudio", "ALSA", "DirectSound" })
+        for (auto* t : deviceManager.getAvailableDeviceTypes())
+            if (t->getTypeName() == want) return t;
+    return nullptr;
+}
+
+juce::String Engine::setCueDevice (const juce::String& name)
+{
+    cueOut.close();
+    if (name.isEmpty()) return {};
+    auto* t = cueDeviceType();
+    if (t == nullptr) return "No second audio device type available";
+    if (auto* main = deviceManager.getCurrentAudioDevice())
+        if (main->getName() == name && main->getTypeName() == t->getTypeName()) return "That's already the master device - pick a different one";
+    routing.store (0);
+    return cueOut.open (*t, name, sampleRate > 0 ? sampleRate : 48000.0);
 }
