@@ -6,7 +6,7 @@
 
 /** Pioneer DDJ-1000 mapping (from Pioneer's "DDJ-1000 List of MIDI messages" v1.00):
     every deck, mixer, browser, BEAT FX and performance-pad message, plus LED / pad colour / jog display feedback. */
-class Ddj1000 : private juce::MidiInputCallback, private juce::Timer
+class Ddj1000 : private juce::MidiInputCallback, private juce::Timer, private juce::Thread
 {
 public:
     enum PadMode { hotCue = 0, padFx1, beatJump, samplerMode, keyboard, padFx2, beatLoop, keyShiftMode };
@@ -20,6 +20,7 @@ public:
     std::array<std::atomic<int>, 2> activeDeck;      // left side: 0 or 2, right side: 1 or 3
     std::atomic<int> lastMidi { 0 };                 // last raw message, for the status bar
     MidiLearn* learn = nullptr;                      // learned mappings override the defaults
+    std::atomic<bool> hardwareMasterCue { false };   // MASTER CUE as last pressed on the DDJ (the DDJ does it in hardware)
 
     // UI hooks (called on the message thread)
     std::function<void (int delta)> onBrowse;
@@ -34,6 +35,7 @@ public:
 private:
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
     void timerCallback() override;
+    void run() override;                             // 60 Hz LED + jog screen feedback, off the UI thread
     void tryConnect();
     void disconnect();
     void handleDeckNote (int n, int note, bool on);
@@ -51,4 +53,5 @@ private:
     int msb[16][128] {};
     std::map<int, int> ledCache;
     int tick = 0;
+    std::recursive_mutex io;                         // MIDI out + cache: connect (UI thread) vs feedback thread
 };

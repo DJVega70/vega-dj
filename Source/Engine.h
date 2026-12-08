@@ -69,6 +69,10 @@ public:
     /** Crossfader Fusion stem gain. d: 0 = crossfader fully on this deck's side, 1 = fully on the other side. */
     static float fusionGain (int stem, float d);
     std::atomic<bool> hardwareMasterFx { false };   // DDJ-1000 connected: it runs BEAT FX on MASTER itself
+    /** The DDJ-1000's sound card is the output: it mixes the headphones itself (MASTER CUE, HEADPHONES MIX + LEVEL are
+        analogue), so outputs 3/4 carry the pure cue bus. */
+    std::atomic<bool> hardwareHeadphones { false };
+    std::atomic<int> dropouts { 0 };                 // buffer under-runs the driver reports (glitches you can hear)
 
     // output routing
     std::atomic<int> routing { 0 };          // 0 auto (4 outs: master 1/2 + phones 3/4), 1 split mono (phones L / master R)
@@ -133,6 +137,14 @@ private:
     juce::dsp::IIR::Filter<float> micLowF, micHiF;
     float micLowSet = -1, micHiSet = -1;
     juce::AudioProcessLoadMeasurer load;
+    int xrunBase = 0;
+public:
+    /** Message thread, ~1/s: dropouts since the device started (-1 when the driver can't tell). */
+    void pollDropouts()
+    {
+        if (auto* d = deviceManager.getCurrentAudioDevice()) { const int x = d->getXRunCount(); dropouts.store (x < 0 ? -1 : x - xrunBase); }
+    }
+private:
 
     // keeps decks loading / the UI alive when no audio device is open (e.g. controller unplugged)
     struct NullDriver : juce::Thread

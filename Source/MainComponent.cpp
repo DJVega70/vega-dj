@@ -188,6 +188,7 @@ namespace
                 txt = "Latency " + juce::String (ms, 1) + " ms  -  " + juce::String (engine.numOutputs.load()) + " outputs";
                 if (ms > 12.0) { txt += "   |   Lower the buffer to 256 samples or less for tight scratching and cueing"; c = Theme::yellow; }
                 txt += "  -  CPU " + juce::String ((int) (engine.cpu.load() * 100)) + "%";
+                if (engine.dropouts.load() > 0) txt += "  -  " + juce::String (engine.dropouts.load()) + (engine.dropouts.load() == 1 ? " dropout" : " dropouts");
                 if (const int f = engine.oversampleLog2.load(); f > 0)
                     txt += "   |   Mixing at " + juce::String (engine.getSampleRate() / 1000.0, 1) + " kHz, sent to the device at "
                          + juce::String (dev->getCurrentSampleRate() / 1000.0, 1) + " kHz (x" + juce::String (1 << f) + ")";
@@ -1165,6 +1166,7 @@ void MainComponent::openSettings()
 void MainComponent::timerCallback()
 {
     engine.releaseRetired();
+    if (++dropoutTick % 30 == 0) engine.pollDropouts();
     // track markers for the recording: follow the deck you can hear the most
     if (engine.isRecording() && ++markerTick % 3 == 0)
     {
@@ -1369,6 +1371,11 @@ void MainComponent::paint (juce::Graphics& g)
         audio = dev->getName() + "  " + juce::String (dev->getCurrentSampleRate() / 1000.0, 1) + " kHz  "
               + juce::String (dev->getCurrentBufferSizeSamples()) + " smp  " + juce::String (engine.numOutputs.load()) + " out  CPU "
               + juce::String ((int) (engine.cpu.load() * 100)) + "%";
+    if (engine.dropouts.load() > 0)
+    {
+        audio << "  " << engine.dropouts.load() << (engine.dropouts.load() == 1 ? " dropout" : " dropouts");
+        g.setColour (Theme::yellow);
+    }
     g.drawText (audio, t.removeFromLeft (juce::jmin (360, juce::jmax (0, t.getWidth() - 390))), juce::Justification::centredLeft);
     if (automix.isEnabled())
     {

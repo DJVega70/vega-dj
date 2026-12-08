@@ -34,24 +34,43 @@ namespace
     int keyboardFor (int pad, int page) { return page == 0 ? pad : pad - 8; }
 }
 
-Ddj1000::Ddj1000 (Engine& e) : engine (e)
+Ddj1000::Ddj1000 (Engine& e) : juce::Thread ("DDJ-1000 feedback"), engine (e)
 {
     for (auto& m : padMode) m.store (hotCue);
     for (auto& p : padPage) p.store (0);
     activeDeck[0].store (0);
     activeDeck[1].store (1);
-    startTimerHz (30);
+    startTimerHz (2);            // connection check only; LEDs + jog screens run on their own thread
+    startThread (juce::Thread::Priority::high);
 }
 
 Ddj1000::~Ddj1000()
 {
     stopTimer();
+    stopThread (2000);
     disconnect();
+}
+
+void Ddj1000::run()
+{
+    while (! threadShouldExit())
+    {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        if (connected.load())
+        {
+            std::lock_guard<std::recursive_mutex> lock (io);
+            ++tick;
+            updateLeds();
+        }
+        const int spent = (int) (juce::Time::getMillisecondCounterHiRes() - t0);
+        wait (juce::jmax (2, 16 - spent));    // ~60 updates a second: smooth jog screens
+    }
 }
 
 // ---------------------------------------------------------------- connection
 void Ddj1000::tryConnect()
 {
+    std::lock_guard<std::recursive_mutex> lock (io);
     auto matches = [] (const juce::String& n) { return n.containsIgnoreCase ("DDJ-1000") || n.containsIgnoreCase ("DDJ1000"); };
     const auto ins = juce::MidiInput::getAvailableDevices();
     const auto outs = juce::MidiOutput::getAvailableDevices();
@@ -84,6 +103,7 @@ void Ddj1000::tryConnect()
 
 void Ddj1000::disconnect()
 {
+    std::lock_guard<std::recursive_mutex> lock (io);
     if (input != nullptr) input->stop();
     input.reset();
     output.reset();
@@ -106,8 +126,9 @@ void Ddj1000::send (int status, int d1, int d2, bool force)
 
 void Ddj1000::timerCallback()
 {
-    if (++tick % 60 == 1) tryConnect();
-    if (connected.load()) updateLeds();
+    // looking for the DDJ: every 2 s; once connected only every 6 s (listing MIDI devices is slow on Windows)
+    static int n = 0;
+    if (! connected.load() || ++n % 12 == 0) tryConnect();
 }
 
 // ---------------------------------------------------------------- input
@@ -183,7 +204,7 @@ void Ddj1000::handleDeckNote (int n, int note, bool on)
         case 0x3D: if (on) d.post (C::memoryStore); break;
         case 0x3E: if (on) d.post (C::memoryDelete); break;
         case 0x36: case 0x67: d.jogTouch.store (on); break;
-        case 0x72: if (on) activeDeck[(size_t) (n % 2)].store (n); break;
+        case 0x72: activeDeck[(size_t) (n % 2)].store (on ? n : (n < 2 ? n + 2 : n - 2)); break;   // ON for the deck it switched to / OFF for the one it left
         case 0x54: if (on) chn.cue.store (! chn.cue.load()); break;
         case 0x16: if (on) chn.xf.store (0); break;
         case 0x1D: if (on) chn.xf.store (1); break;
@@ -250,7 +271,7 @@ void Ddj1000::handleBrowserNote (int note, bool on)
         case 0x49: case 0x6F: async ([this] { if (onLoad) onLoad (3); }); break;
         case 0x65: case 0x66: async ([this] { if (onBack) onBack(); }); break;
         case 0x7A: case 0x67: case 0x68: async ([this] { if (onView) onView(); }); break;
-        case 0x63: engine.masterCue.store (! engine.masterCue.load()); break;
+        case 0x63: hardwareMasterCue.store (! hardwareMasterCue.load()); if (! engine.hardwareHeadphones.load()) engine.masterCue.store (hardwareMasterCue.load()); break;
         case 0x69: engine.samplerCue.store (! engine.samplerCue.load()); break;
         case 0x00: engine.colorType.store ((int) fx::ColorType::dubEcho); break;
         case 0x01: engine.colorType.store ((int) fx::ColorType::pitch); break;
@@ -274,7 +295,7 @@ void Ddj1000::handleBrowserCC (int cc, int v)
     switch (cc - 0x20)
     {
         case 0x1F: engine.crossfader.store (val); break;
-        case 0x0C: engine.headMix.store (val); break;
+        case 0x0C: if (! engine.hardwareHeadphones.load()) engine.headMix.store (val); break;   // analogue on the DDJ's own sound card
         case 0x03: engine.samplerVol.store (val); break;
         case 0x17: case 0x18: case 0x19: case 0x1A: engine.channels[(size_t) (cc - 0x20 - 0x17)].color.store (val); break;
         default: break;   // MASTER / BOOTH / HEADPHONES LEVEL and MIC EQ are analog on the unit
@@ -436,7 +457,7 @@ void Ddj1000::updateLeds()
         const int st = 0x90 + n;
         const bool loaded = d.track() != nullptr;
         const bool playing = d.playing.load();
-        const bool blink = (tick / 8) % 2 == 0;
+        const bool blink = (juce::Time::getMillisecondCounter() / 270) % 2 == 0;
         send (st, 0x0B, playing ? 0x7F : (loaded && blink ? 0x7F : 0));
         const bool atCue = std::abs (d.posSec.load() - d.cueSec.load()) < 0.01;
         send (st, 0x0C, ! playing && loaded ? (atCue ? 0x7F : (blink ? 0x7F : 0)) : (playing ? 0x7F : 0));
@@ -482,6 +503,6 @@ void Ddj1000::updateLeds()
             send (st, 0x5B, playing ? 0x01 : 0x00);
         }
     }
-    send (0x96, 0x63, engine.masterCue.load() ? 0x7F : 0);
+    if (! engine.hardwareHeadphones.load()) send (0x96, 0x63, engine.masterCue.load() ? 0x7F : 0);   // with the DDJ's sound card its own LED is right
     send (0x96, 0x69, engine.samplerCue.load() ? 0x7F : 0);
 }

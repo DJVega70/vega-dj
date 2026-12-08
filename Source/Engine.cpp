@@ -145,6 +145,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     limiter.setRelease (80.0f);
     load.reset (devRate, dev->getCurrentBufferSizeSamples());
     numOutputs.store (dev->getActiveOutputChannels().countNumberOfSetBits());
+    hardwareHeadphones.store (dev->getName().containsIgnoreCase ("DDJ-1000") || dev->getName().containsIgnoreCase ("DDJ1000"));
+    xrunBase = dev->getXRunCount(); dropouts.store (0);
     numInputs.store (dev->getActiveInputChannels().countNumberOfSetBits());
     micWrite = micRead = micAvail = 0;
     micLowF.reset(); micHiF.reset(); micLowSet = micHiSet = -1;
@@ -557,8 +559,9 @@ void Engine::processChunk (int n)
     masterPeakR.store (juce::jmax (pr, masterPeakR.load() * 0.92f));
 
     // headphones: CUE <-> MASTER
-    if (masterCue.load()) { juce::FloatVectorOperations::add (cL, mL, n); juce::FloatVectorOperations::add (cR, mR, n); }
-    const float hm = headMix.load(), hv = headVol.load();
+    if (masterCue.load() && ! (hardwareHeadphones.load() && routing.load() == 0)) { juce::FloatVectorOperations::add (cL, mL, n); juce::FloatVectorOperations::add (cR, mR, n); }
+    const bool hwPhones = hardwareHeadphones.load() && routing.load() == 0;
+    const float hm = hwPhones ? 0.0f : headMix.load(), hv = hwPhones ? 1.0f : headVol.load();
     const float gc = std::cos (hm * juce::MathConstants<float>::halfPi) * hv, gm = std::sin (hm * juce::MathConstants<float>::halfPi) * hv;
     for (int i = 0; i < n; ++i)
     {

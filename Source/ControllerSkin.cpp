@@ -187,6 +187,11 @@ void ControllerSkin::buildDeck (int side)
         d.press = [this, side] (bool down)
         {
             if (! down) return;
+            if (ctl.connected.load())   // the DDJ decides which deck each side plays; switching here would put them out of step
+            {
+                toast ("Use DECK SELECT on the DDJ-1000 - the screen follows it");
+                return;
+            }
             const int now = deckOf (side), other = now < 2 ? now + 2 : now - 2;
             ctl.activeDeck[(size_t) side].store (other);
             toast ((side == 0 ? "Left" : "Right") + juce::String (" side now plays DECK ") + juce::String (other + 1));
@@ -442,8 +447,13 @@ void ControllerSkin::buildMixer()
         bo.set = [this] (float v) { engine.boothVol.store (v / 0.8f); };
         bo.def = 0.8f;
         auto& mc = add (Kind::button, at (X + 465, 289, 44, 16), "CUE", cOrange);
-        mc.lit = [this] { return engine.masterCue.load(); };
-        mc.press = [this] (bool down) { if (down) engine.masterCue.store (! engine.masterCue.load()); };
+        mc.lit = [this] { return engine.hardwareHeadphones.load() ? ctl.hardwareMasterCue.load() : engine.masterCue.load(); };
+        mc.press = [this] (bool down)
+        {
+            if (! down) return;
+            if (engine.hardwareHeadphones.load()) { toast ("MASTER CUE is done by the DDJ-1000 itself - press it on the controller"); return; }
+            engine.masterCue.store (! engine.masterCue.load());
+        };
     }
 
     // ---- SOUND COLOR FX selectors

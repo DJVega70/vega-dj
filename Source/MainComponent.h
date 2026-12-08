@@ -45,7 +45,7 @@ private:
     void finishRecording();
     void openCueSheetTool();
     mixmarkers::Log mixLog;
-    int markerTick = 0;
+    int markerTick = 0, dropoutTick = 0;
     std::unique_ptr<juce::FileChooser> cueChooser;
     void saveCues (int deck);
 
