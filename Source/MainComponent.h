@@ -46,6 +46,7 @@ private:
     void openCueSheetTool();
     mixmarkers::Log mixLog;
     int markerTick = 0, dropoutTick = 0;
+    bool ddjWasConnected = false;
     std::unique_ptr<juce::FileChooser> cueChooser;
     void saveCues (int deck);
 

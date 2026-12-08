@@ -98,6 +98,8 @@ void Engine::start (const juce::XmlElement* saved)
             setup.useDefaultOutputChannels = true;
             if (deviceManager.setAudioDeviceSetup (setup, true).isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
             {
+                fallbackDevice = deviceManager.getCurrentAudioDevice()->getName();
+                if (saved != nullptr) preferredSetup = std::make_unique<juce::XmlElement> (*saved);
                 fallbackNote = (wanted.isNotEmpty() ? "\"" + wanted + "\" couldn't be opened" : juce::String ("The audio device couldn't be opened"))
                              + ", so the sound is playing through \"" + deviceManager.getCurrentAudioDevice()->getName() + "\".";
                 break;
@@ -661,4 +663,22 @@ juce::String Engine::enableMicInput()
     auto err = deviceManager.setAudioDeviceSetup (setup, true);
     if (err.isNotEmpty()) { deviceManager.setAudioDeviceSetup (before, true); return "Couldn't open the mic input: " + err; }
     return {};
+}
+
+bool Engine::retryPreferred()
+{
+    if (preferredSetup == nullptr || fallbackDevice.isEmpty()) return false;
+    auto* cur = deviceManager.getCurrentAudioDevice();
+    if (cur == nullptr || cur->getName() != fallbackDevice) { fallbackDevice = {}; return false; }   // the user picked something else
+    const auto backupType = deviceManager.getCurrentAudioDeviceType();
+    const auto backup = deviceManager.getAudioDeviceSetup();
+    const auto err = deviceManager.initialise (0, 4, preferredSetup.get(), false);
+    if (err.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr && deviceManager.getCurrentAudioDevice()->getName() != fallbackDevice)
+    {
+        fallbackDevice = {}; fallbackNote = {};
+        return true;
+    }
+    deviceManager.setCurrentAudioDeviceType (backupType, true);
+    deviceManager.setAudioDeviceSetup (backup, true);
+    return false;
 }

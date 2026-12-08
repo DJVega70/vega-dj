@@ -416,8 +416,12 @@ MainComponent::~MainComponent()
     pool.removeAllJobs (true, 10000);
     for (int d = 0; d < 4; ++d) saveCues (d);
     library.save();
-    if (auto xml = engine.deviceManager.createStateXml())
-        props.getUserSettings()->setValue ("audioDevice", xml.get());
+    // only remember the device the user chose: a fallback for this session (DDJ busy / unplugged) isn't saved
+    const bool stillOnFallback = engine.fallbackDevice.isNotEmpty() && engine.deviceManager.getCurrentAudioDevice() != nullptr
+                                 && engine.deviceManager.getCurrentAudioDevice()->getName() == engine.fallbackDevice;
+    if (! stillOnFallback)
+        if (auto xml = engine.deviceManager.createStateXml())
+            props.getUserSettings()->setValue ("audioDevice", xml.get());
     props.getUserSettings()->setValue ("decks", deckCount);
     props.saveIfNeeded();
     engine.shutdown();
@@ -1176,6 +1180,13 @@ void MainComponent::timerCallback()
 {
     engine.releaseRetired();
     if (++dropoutTick % 30 == 0) engine.pollDropouts();
+    // playing on the fallback output and the DDJ just (re)connected: go back to the device the user chose
+    {
+        const bool c = ctl.connected.load();
+        if (c && ! ddjWasConnected && engine.fallbackDevice.isNotEmpty() && engine.retryPreferred())
+            if (auto* dev = engine.deviceManager.getCurrentAudioDevice()) skin.toast ("Audio back on " + dev->getName());
+        ddjWasConnected = c;
+    }
     // track markers for the recording: follow the deck you can hear the most
     if (engine.isRecording() && ++markerTick % 3 == 0)
     {

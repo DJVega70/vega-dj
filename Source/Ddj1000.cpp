@@ -63,7 +63,7 @@ void Ddj1000::run()
             updateLeds();
         }
         const int spent = (int) (juce::Time::getMillisecondCounterHiRes() - t0);
-        wait (juce::jmax (2, 16 - spent));    // ~60 updates a second: smooth jog screens
+        wait (juce::jmax (2, 25 - spent));    // ~40 updates a second: smooth jog screens without flooding the DDJ's USB
     }
 }
 
@@ -206,14 +206,26 @@ void Ddj1000::handleDeckNote (int n, int note, bool on)
         case 0x36: case 0x67: d.jogTouch.store (on); break;
         case 0x72:
         {
-            // The DDJ reports DECK SELECT as ON for the deck it switched to; an OFF on its own means it left that deck.
-            // The OFF that follows a press (the button being released) must not switch back.
+            // DECK SELECT press: always sent on MIDI ch 3 (left) / ch 4 (right) and means "flip this side".
+            // The DDJ also sends 9n 3C on the deck it switched to (handled below), so a flip right after that is skipped.
+            if (! on) break;
             const auto side = (size_t) (n % 2);
             const auto now = juce::Time::getMillisecondCounter();
-            if (on) { activeDeck[side].store (n); lastDeckSelectOn[side] = now; }
-            else if (now - lastDeckSelectOn[side] > 800 && activeDeck[side].load() == n) activeDeck[side].store (n < 2 ? n + 2 : n - 2);
+            if (now - lastDeckDirect[side] > 250)
+            {
+                const int cur = activeDeck[side].load();
+                activeDeck[side].store (cur < 2 ? cur + 2 : cur - 2);
+                lastDeckSelectOn[side] = now;
+            }
             break;
         }
+        case 0x3C:   // the deck the DDJ is now on (what rekordbox reads): sets the side directly
+            if (on)
+            {
+                activeDeck[(size_t) (n % 2)].store (n);
+                lastDeckDirect[(size_t) (n % 2)] = juce::Time::getMillisecondCounter();
+            }
+            break;
         case 0x54: if (on) chn.cue.store (! chn.cue.load()); break;
         case 0x16: if (on) chn.xf.store (0); break;
         case 0x1D: if (on) chn.xf.store (1); break;

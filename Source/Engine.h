@@ -57,6 +57,10 @@ public:
     /** Set by start() when the chosen device (e.g. the DDJ-1000 ASIO driver) couldn't be opened and the app fell back
         to the computer's own sound output. Empty when the first choice worked. */
     juce::String fallbackNote;
+    std::unique_ptr<juce::XmlElement> preferredSetup;   // what the user chose (kept while we play on the fallback)
+    juce::String fallbackDevice;                         // the fallback output we opened
+    /** Message thread: try the user's device again (e.g. the DDJ was just plugged in). True when it's open now. */
+    bool retryPreferred();
     std::atomic<int> colorType { 0 };        // fx::ColorType, FILTER by default
     std::atomic<int> xfCurve { 1 };          // 0 sharp cut, 1 smooth (constant power), 2 slow
 
