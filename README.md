@@ -108,6 +108,14 @@ Stage 1: the core DJ engine with full DDJ-1000 control.
 - Every button LED, pad colours, pad-mode LEDs and channel level meters.
 - Jog display: position ring, BPM, remaining time, cue marker, sync and master state.
 
+**DDJ-1000 without Pioneer's driver (direct USB, experimental - step 1: test)**
+For computers where Pioneer's driver can't install (Windows on ARM / Snapdragon, e.g. Galaxy Book4 Edge). Based on the Linux driver work for the DDJ-1000 (6 channels out, 12 in, 44.1 kHz).
+1. Download `VegaDdjUsbProbe-ARM64.exe` (Snapdragon) or `VegaDdjUsbProbe.exe` (Intel/AMD) from the release.
+2. Install WinUSB on the DDJ's *sound card only*: get Zadig from https://zadig.akeo.ie, plug in + switch on the DDJ, run Zadig. Leave "List All Devices" OFF - Zadig then only shows devices without a driver, which is the DDJ's sound card (its controls already work). Pick **DDJ-1000** in the list, check the USB ID reads **2B73 0020**, choose **WinUSB** on the right, click **Install Driver**.
+3. Close Vega. Turn the DDJ's MASTER LEVEL down. Run the probe: it shows the DDJ's USB layout, sends the wake-up message (the jog screens should stop saying NO AUDIO DRIVER) and plays a quiet beep for 6 seconds.
+4. Send the log (`ddj-usb-probe-log.txt`, next to the probe) and say whether the jog screens changed and how the beep sounded.
+Undo: Device Manager > DDJ-1000 > Uninstall device (tick "delete the driver") and re-plug.
+
 **Vega DJ Controller (stand-alone edition for laptops)**
 - `VegaDJ-Controller-Setup.exe` installs "Vega DJ Controller" next to (not over) Vega Productions DJ: the same engine, always the CONTROLLER skin, opens maximised, its own settings.
 - Laptop defaults: lighter key lock (High-quality key lock off), stems only when you ask (no automatic separation while you play), the skin capped at 60 fps on 90/120 Hz screens.

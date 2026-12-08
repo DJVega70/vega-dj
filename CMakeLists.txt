@@ -201,6 +201,14 @@ if (VEGA_X86_WINDOWS)
     vega_stem_helper(VegaStemHelperAVX2 vega_demucs_avx2)
 endif()
 
+# DDJ-1000 direct-USB probe (WinUSB, no Pioneer driver - for Windows on ARM)
+if (WIN32)
+    add_executable(VegaDdjUsbProbe tools/ddj-usb-probe/main.cpp)
+    target_compile_definitions(VegaDdjUsbProbe PRIVATE WINVER=0x0A00 _WIN32_WINNT=0x0A00 UNICODE _UNICODE)
+    target_link_libraries(VegaDdjUsbProbe PRIVATE setupapi winusb ole32)
+    set_target_properties(VegaDdjUsbProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/VegaDJ_artefacts)
+endif()
+
 # Headless engine self-test (Linux CI): -DVEGA_TESTS=ON
 option(VEGA_TESTS "Build the engine self-test" OFF)
 if (VEGA_TESTS)
