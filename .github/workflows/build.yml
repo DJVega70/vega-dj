@@ -40,6 +40,11 @@ jobs:
         run: |
           curl -fL -o asio.zip "https://www.steinberg.net/asiosdk" && unzip -q asio.zip -d asio
           dir=$(dirname "$(find asio -name iasiodrv.h | head -1)")
+          # newer Steinberg SDKs declare ASIOInt32 as int32_t; JUCE passes long* (same 32 bits on Windows): keep it long
+          for h in $(find asio -name asio.h); do
+            grep -nE "typedef .*ASIO(Int32|Bool|Error)\b" "$h" || true
+            sed -i -E 's/typedef[[:space:]]+[A-Za-z0-9_]+[[:space:]]+ASIOInt32;/typedef long ASIOInt32;/' "$h"
+          done
           [ -n "$dir" ] && echo "ASIO_DIR=$(cd "$dir/.." && pwd -W)" >> $GITHUB_ENV
       - name: Configure
         shell: bash
@@ -125,6 +130,11 @@ jobs:
         run: |
           curl -fL -o asio.zip "https://www.steinberg.net/asiosdk" && unzip -q asio.zip -d asio
           dir=$(dirname "$(find asio -name iasiodrv.h | head -1)")
+          # newer Steinberg SDKs declare ASIOInt32 as int32_t; JUCE passes long* (same 32 bits on Windows): keep it long
+          for h in $(find asio -name asio.h); do
+            grep -nE "typedef .*ASIO(Int32|Bool|Error)\b" "$h" || true
+            sed -i -E 's/typedef[[:space:]]+[A-Za-z0-9_]+[[:space:]]+ASIOInt32;/typedef long ASIOInt32;/' "$h"
+          done
           [ -n "$dir" ] && echo "ASIO_DIR=$(cd "$dir/.." && pwd -W)" >> $GITHUB_ENV
       - name: Rust for ARM64
         shell: bash
