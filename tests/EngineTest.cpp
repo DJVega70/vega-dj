@@ -355,6 +355,65 @@ int main (int argc, char** argv)
         check (std::abs (bAt - std::round (bAt / 4.0) * 4.0) < 0.05, "SET 1.1 on a fluid grid makes that beat a downbeat");
     }
 
+    std::cout << "Vinyl scratch" << std::endl;
+    {
+        // a 300 Hz tone, the record held and pushed at normal speed - but the jog ticks arrive in bursts (0, 2x, 0, 2x ...),
+        // like USB MIDI does. The pitch must stay steady (no tearing), then follow a back-and-forth scratch smoothly.
+        const double sr = 48000.0;
+        auto ts = std::make_shared<Track>();
+        ts->sampleRate = sr; ts->numFrames = (juce::int64) (sr * 60); ts->bpm = 120; ts->firstBeat = 0;
+        ts->audio.setSize (2, (int) ts->numFrames);
+        for (int i = 0; i < (int) ts->numFrames; ++i) { const float x = 0.5f * (float) std::sin (2 * juce::MathConstants<double>::pi * 300.0 * i / sr); ts->audio.setSample (0, i, x); ts->audio.setSample (1, i, x); }
+        Deck v (3);
+        v.prepare (sr, 512);
+        v.load (ts);
+        std::vector<float> L (512), R (512), out;
+        v.render (L.data(), R.data(), 512, none);
+        v.vinyl.store (true);
+        v.keylock.store (true);   // scratching must bypass key lock
+        v.post (Deck::Cmd::seekSeconds, 0, 20.0);
+        v.post (Deck::Cmd::play);
+        for (int b = 0; b < 50; ++b) v.render (L.data(), R.data(), 512, none);
+        v.jogTouch.store (true);
+        const double ticksPerBlockAtNormal = 512.0 / sr / 1.8 * v.jogTicksPerRev.load();
+        double acc = 0;
+        for (int b = 0; b < 400; ++b)
+        {
+            acc += ticksPerBlockAtNormal;
+            if (b % 2 == 1) { const int t = (int) acc; v.jogScratchTicks.fetch_add (t); acc -= t; }   // bursts every other block
+            v.render (L.data(), R.data(), 512, none);
+            if (b > 60) out.insert (out.end(), L.begin(), L.end());
+        }
+        // pitch steadiness from zero-crossing periods
+        std::vector<double> zc;
+        for (size_t i = 1; i < out.size(); ++i)
+            if (out[i - 1] < 0 && out[i] >= 0) zc.push_back ((double) i - 1 + out[i - 1] / (out[i - 1] - out[i]));
+        double mean = 0, var = 0; int np = 0;
+        for (size_t i = 1; i < zc.size(); ++i) { mean += zc[i] - zc[i - 1]; ++np; }
+        mean /= juce::jmax (1, np);
+        for (size_t i = 1; i < zc.size(); ++i) var += std::pow (zc[i] - zc[i - 1] - mean, 2);
+        const double wobble = std::sqrt (var / juce::jmax (1, np)) / mean * 100.0;
+        const double hz = sr / mean;
+        check (wobble < 3.0 && std::abs (hz - 300.0) < 12.0, "scratch: bursty jog at normal speed keeps a steady pitch (" + juce::String (hz, 1) + " Hz, wobble " + juce::String (wobble, 2) + " %)");
+
+        // back-and-forth: 3 Hz hand motion; the output must never jump (continuous waveform)
+        float worst = 0, prev = out.back();
+        for (int b = 0; b < 300; ++b)
+        {
+            const double t0 = b * 512.0 / sr, t1 = (b + 1) * 512.0 / sr;
+            const double turns = 0.15 * (std::sin (2 * juce::MathConstants<double>::pi * 3.0 * t1) - std::sin (2 * juce::MathConstants<double>::pi * 3.0 * t0));
+            acc += turns * v.jogTicksPerRev.load();
+            const int t = (int) acc; v.jogScratchTicks.fetch_add (t); acc -= t;
+            v.render (L.data(), R.data(), 512, none);
+            for (int i = 0; i < 512; ++i) { worst = std::max (worst, std::abs (L[(size_t) i] - prev)); prev = L[(size_t) i]; }
+        }
+        // peak hand speed: 0.15 turns * 2pi*3 Hz = 2.83 turns/s = 5.1x normal -> up to ~1.5 kHz tone
+        const float maxStep = (float) (0.5 * 2 * juce::MathConstants<double>::pi * 300.0 * 6.0 / sr) * 1.2f;
+        check (worst < maxStep, "scratch: back-and-forth stays continuous, no tearing (worst step " + juce::String (worst, 3) + " < " + juce::String (maxStep, 3) + ")");
+        v.jogTouch.store (false);
+        for (int b = 0; b < 20; ++b) v.render (L.data(), R.data(), 512, none);
+    }
+
     std::cout << "Key lock quality" << std::endl;
     {
         // 1 kHz sine at -3 % with key lock, key +2: how clean is the output (energy outside the expected tone)?

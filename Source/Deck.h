@@ -114,7 +114,7 @@ private:
     double playPos() const;
     void startAutoLoop (double beats);
     void publish();
-    void renderResample (float* L, float* R, int n, double step);
+    void renderResample (float* L, float* R, int n, double step, double stepEnd = std::numeric_limits<double>::infinity());
     void renderStretch (float* L, float* R, int n, double tempoRatio, double pitch);
     bool readFrames (float* l, float* r, int n);      // forward integer read with loop wrap (stretch feed)
 
@@ -144,6 +144,10 @@ private:
     bool reverseHeld = false, reverseLatched = false; double reverseStart = 0;
     int searchDir = 0;
     double scratchRate = 0, bend = 0, lastRate = 1.0;
+    // vinyl scratch: platter position tracking + speed glide
+    bool scratching = false, scratchGlide = false;
+    double platterPos = 0, scratchX = 0, scratchV = 0, lastStep = 0, releaseFrom = 0;
+    int releaseLeft = 0;
     bool wasExcursion = false; double slipPos = 0;
     bool wasSyncing = false, wasPlaying = false;
     double baseRate = 1.0, corrSmooth = 0.0;

@@ -489,13 +489,37 @@ pendingDone:
     if (searchDir != 0) r = searchDir * 6.0;
     if (touching)
     {
-        const double revs = scratchTicks / (double) jogTicksPerRev.load();
-        const double target = revs / (100.0 / 3.0 / 60.0) / blockSec;     // 33 1/3 rpm platter
-        scratchRate += (target - scratchRate) * 0.45;
-        r = scratchRate;
+        // Real vinyl: the music is wherever the platter is. Follow the platter's *position* (jog ticks arrive in bursts),
+        // with an alpha-beta tracker that gives a smooth speed - including slowing to a stop while the hand holds still.
+        if (! scratching) { scratching = true; platterPos = 0; scratchX = 0; scratchV = lastRate; lastStep = lastRate * sr / deviceRate; }
+        const double secPerRev = 60.0 / (100.0 / 3.0);                       // 33 1/3 rpm: 1.8 s of music per turn
+        platterPos += scratchTicks / (double) jogTicksPerRev.load() * secPerRev;
+        scratchX += scratchV * blockSec;
+        const double resid = platterPos - scratchX;
+        constexpr double a = 0.42, b = a * a / (2.0 - a);                    // critically damped alpha-beta filter
+        scratchX += a * resid;
+        scratchV += b * resid / blockSec;
+        scratchV = juce::jlimit (-10.0, 10.0, scratchV);
+        if (std::abs (scratchV) < 0.003 && std::abs (resid) < 0.0005) scratchV = 0.0;
+        r = scratchV;
+        scratchRate = r;
     }
     else
+    {
+        if (scratching)
+        {
+            // let go: the motor brings the record back up to speed over ~40 ms instead of jumping
+            scratching = false;
+            releaseFrom = lastRate;
+            releaseLeft = 4;
+        }
+        if (releaseLeft > 0 && ! rev && searchDir == 0)
+        {
+            --releaseLeft;
+            r = r + (releaseFrom - r) * (releaseLeft / 5.0);
+        }
         scratchRate = r;
+    }
 
     // ---- slip
     const bool excursion = slip.load() && (isLooping || touching || rev);
@@ -523,7 +547,12 @@ pendingDone:
     {
         if (rbActive) { pos = outPos; rbActive = false; }   // continue from what was actually heard
         if (curFxStem >= 0) { std::fill (sendL.begin(), sendL.begin() + n, 0.0f); std::fill (sendR.begin(), sendR.begin() + n, 0.0f); }
-        renderResample (L, R, n, r * sr / deviceRate);
+        // glide the speed across the block (no steps between blocks = no tearing when the speed changes fast)
+        const double stepTo = r * sr / deviceRate;
+        const double stepFrom = (touching || scratchGlide) ? lastStep : stepTo;
+        renderResample (L, R, n, stepFrom, stepTo);
+        lastStep = stepTo;
+        scratchGlide = touching || releaseLeft > 0;
         if (curFxStem >= 0) applyStemFx (L, R, n, cur->bpmAt (pos / sr) * r);
     }
     lastRate = r;
@@ -570,12 +599,14 @@ void Deck::applyStemFx (float* l, float* r, int n, double bpm)
     juce::FloatVectorOperations::add (r, sr, n);
 }
 
-void Deck::renderResample (float* L, float* R, int n, double step)
+void Deck::renderResample (float* L, float* R, int n, double step, double stepEnd)
 {
+    if (stepEnd == std::numeric_limits<double>::infinity()) stepEnd = step;
+    const double dStep = (stepEnd - step) / juce::jmax (1, n);
     const auto* dl = cur->audio.getReadPointer (0);
     const auto* dr = cur->audio.getReadPointer (1);
     const auto len = cur->numFrames;
-    if (std::abs (step) < 1.0e-5)      // stopped: silence (no DC from a held sample)
+    if (std::abs (step) < 1.0e-5 && std::abs (stepEnd) < 1.0e-5)      // stopped: silence (no DC from a held sample)
     {
         juce::FloatVectorOperations::clear (L, n);
         juce::FloatVectorOperations::clear (R, n);
@@ -591,6 +622,7 @@ void Deck::renderResample (float* L, float* R, int n, double step)
         }
         else L[i] = R[i] = 0.0f;
         pos += step;
+        step += dStep;
         if (isLooping && loopOut > loopIn)
         {
             const double ll = loopOut - loopIn;
