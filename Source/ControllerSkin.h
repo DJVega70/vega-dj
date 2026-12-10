@@ -64,6 +64,7 @@ public:
         float def = 0.5f;
         bool bipolar = false;
         int steps = 0;                                    // Kind::steps: number of positions
+        bool solid = false;                               // Kind::round: whole cap lights (LOOP IN / OUT)
         juce::StringArray stepNames;
     };
 

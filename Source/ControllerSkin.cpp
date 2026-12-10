@@ -9,11 +9,34 @@ namespace
     const juce::Colour cDrums { 0xff2f6bff }, cVocal { 0xff19d3a2 }, cInst { 0xffff3b4a };
     const juce::Colour cOrange { 0xffff8a1f }, cGreen { 0xff27e36a }, cBlue { 0xff2f8cff }, cPrint { 0xffe2e2e8 }, cPrintDim { 0xffa2a2ac };
 
+    const juce::Colour cPurple { 0xff9b6bff };
+
+    // Layout follows the DDJ-1000 top panel: positions are taken from a photo of one deck (px, py in photo pixels)
+    // and scaled by K into the 1600 x 760 design space. Both decks share one layout, like the hardware.
+    constexpr float K = 0.7f;
+    constexpr float mixX = 550, mixW = 500;               // mixer panel in design space
+    constexpr float deckOx[] { 0, 1050 };
+    inline float DX (int side, float px) { return deckOx[side] + 10 + (px - 65) * K; }
+    inline float DY (float py) { return 6 + (py - 75) * K; }
+    inline float MX (float px) { return mixX + 10 + (px - 820) * K; }
+
     // channel strips left to right: 3 1 2 4
     constexpr int stripChannel[] { 2, 0, 1, 3 };
-    constexpr float stripX[] { 133, 215, 297, 379 };
-    constexpr float mixX = 545;    // mixer panel left edge in design space
-    constexpr float jogR = 185, jogLedR = 150, jogDispR = 100;
+    constexpr float stripPx[] { 983, 1093, 1203, 1313 };
+    constexpr float micPx = 872, mstPx = 1446;
+    constexpr float jogR = 328 * K, jogLedR = 258 * K, jogDispR = 86;   // outer ring, silver platter edge, screen
+    constexpr float dispK = jogDispR / 100.0f;                          // the screen is laid out at radius 100
+
+    juce::Point<float> jogCentre (int side) { return { DX (side, 442), DY (508) }; }
+    juce::Rectangle<float> deckPlate (int side) { return { deckOx[side] + 4, 3, mixX - 7, 754 }; }
+    juce::Rectangle<float> meterRect (int k)   // 0-3 channel strips, 4/5 master L/R, 6 mic
+    {
+        const float y0 = DY (205), h = DY (522) - DY (205);
+        if (k < 4) return { MX (stripPx[k] - 45) - 2.5f, y0, 5, h };
+        if (k < 6) return { MX (k == 4 ? 1386 : 1400) - 3, y0, 6, h };
+        return { MX (835) - 2, y0, 4, h };
+    }
+    juce::Rectangle<float> beatFxRect() { return { MX (mstPx) - 38, DY (590) - 22, 76, 44 }; }
 
     void txt (juce::Graphics& g, float x, float y, float w, float h, const juce::String& t, float size, juce::Colour c,
               juce::Justification j = juce::Justification::centred, bool bold = true)
@@ -26,6 +49,26 @@ namespace
     void txtC (juce::Graphics& g, float cx, float cy, const juce::String& t, float size, juce::Colour c, bool bold = true)
     {
         txt (g, cx - 80, cy - size, 160, size * 2, t, size, c, juce::Justification::centred, bold);
+    }
+
+    void arcText (juce::Graphics& g, juce::Point<float> c, float radius, float startAngle, const juce::String& t, float size, juce::Colour col)
+    {
+        const auto f = Theme::ui (size, true);
+        g.setFont (f);
+        g.setColour (col);
+        float a = startAngle;
+        for (auto ch : t)
+        {
+            const auto s = juce::String::charToString (ch);
+            const float w = juce::GlyphArrangement::getStringWidth (f, s);
+            const float mid = a + w * 0.5f / radius;
+            const auto p = c.getPointOnCircumference (radius, mid);
+            g.saveState();
+            g.addTransform (juce::AffineTransform::rotation (mid, p.x, p.y));
+            g.drawText (s, juce::Rectangle<float> (p.x - w, p.y - size, w * 2, size * 2), juce::Justification::centred, false);
+            g.restoreState();
+            a += (w + size * 0.08f) / radius;
+        }
     }
 
     juce::String mmss (double s)
@@ -48,7 +91,7 @@ namespace
 ControllerSkin::ControllerSkin (Engine& e, Ddj1000& c) : engine (e), ctl (c)
 {
     for (auto& ch : isoLevel) ch = { 0.5f, 0.5f, 0.5f };
-    for (int i = 0; i < 4; ++i) inputSel[(size_t) i] = engine.channels[(size_t) i].usbSource.load() ? 1 : 0;
+    for (int i = 0; i < 4; ++i) inputSel[(size_t) i] = engine.channels[(size_t) i].usbSource.load() ? 0 : 1;
     setOpaque (true);
     setWantsKeyboardFocus (false);
     build();
@@ -84,82 +127,44 @@ void ControllerSkin::build()
 
 void ControllerSkin::buildDeck (int side)
 {
-    const float ox = side == 0 ? 0.0f : 1055.0f;
     using C = Deck::Cmd;
     auto D = [this, side]() -> Deck& { return deck (side); };
+    auto P = [side] (float px, float py) { return juce::Point<float> (DX (side, px), DY (py)); };
+    auto R = [&] (float px, float py, float w, float h) { const auto p = P (px, py); return at (p.x, p.y, w * K, h * K); };
+    auto O = [&] (float px, float py, float r) { const auto p = P (px, py); return circ (p.x, p.y, r * K); };
 
-    // ---- ACTIVE PART: DRUMS / VOCAL / INST (stem on / off)
-    struct StemBtn { const char* name; int stem; juce::Colour col; float x; };
-    for (auto sb : { StemBtn { "DRUMS", Deck::drums, cDrums, 44 }, StemBtn { "VOCAL", Deck::vocal, cVocal, 102 }, StemBtn { "INST", Deck::inst, cInst, 160 } })
+    // ---- LOOP: IN (1/2X), OUT (2X), 4 BEAT LOOP / EXIT  (SHIFT: IN ADJUST, OUT ADJUST, ACTIVE LOOP)
     {
-        auto& b = add (Kind::button, at (ox + sb.x, 46, 48, 16), sb.name, sb.col, side);
-        const int st = sb.stem;
-        b.lit = [this, side, st] { return deck (side).stemOn[(size_t) st].load(); };
-        b.press = [this, side, st] (bool down)
+        auto& in = add (Kind::round, O (120, 140, 25), "", cOrange, side);
+        in.solid = true;
+        in.lit = [D] { return D().looping.load() || D().loopAdjustMode.load() == 1; };
+        in.press = [this, D] (bool down)
         {
             if (! down) return;
-            auto& d = deck (side);
-            if (! d.stemsReady.load() && d.track() != nullptr) toast ("Deck " + juce::String (d.index + 1) + ": parts are still being separated");
-            if (shifted())   // SHIFT: solo this part
-            {
-                for (int k = 0; k < 3; ++k) d.stemOn[(size_t) k].store (k == st);
-                return;
-            }
-            d.stemOn[(size_t) st].store (! d.stemOn[(size_t) st].load());
+            auto& d = D();
+            if (shifted()) { d.loopAdjustMode.store (d.loopAdjustMode.load() == 1 ? 0 : 1); return; }
+            if (d.loopAdjustMode.load() == 1) d.loopAdjustMode.store (0);
+            else d.post (d.looping.load() ? C::loopHalve : C::loopIn);
         };
-    }
-
-    // ---- CALL < > (memory cues) and the rotary selector
-    {
-        auto& a = add (Kind::round, circ (ox + 330, 46, 10), "<", Theme::text, side);
-        a.press = [this, side] (bool down) { if (down) deck (side).post (shifted() ? Deck::Cmd::memoryDelete : Deck::Cmd::memoryPrev); };
-        auto& b = add (Kind::round, circ (ox + 376, 46, 10), ">", Theme::text, side);
-        b.press = [this, side] (bool down) { if (down) deck (side).post (shifted() ? Deck::Cmd::memoryStore : Deck::Cmd::memoryNext); };
-        add (Kind::selector, circ (ox + 491, 50, 27), "BROWSE", Theme::text, side);
-    }
-
-    // ---- LOOP: IN (1/2X), OUT (2X), 4 BEAT / EXIT
-    {
-        auto& in = add (Kind::round, circ (ox + 44, 102, 17), "", cOrange, side);
-        in.lit = [D] { return D().looping.load(); };
-        in.press = [this, D] (bool down) { if (down) D().post (shifted() ? C::loopHalve : C::loopIn); };
-        auto& out = add (Kind::round, circ (ox + 100, 102, 17), "", cOrange, side);
-        out.lit = [D] { return D().looping.load(); };
-        out.press = [this, D] (bool down) { if (down) D().post (shifted() ? C::loopDouble : C::loopOut); };
-        auto& four = add (Kind::round, circ (ox + 156, 102, 17), "4", cOrange, side);
-        four.lit = [D] { return D().looping.load(); };
-        four.press = [this, D] (bool down) { if (down) D().post (shifted() ? C::reloop : C::fourBeatExit); };
-    }
-
-    // ---- 8 BAR JUMP < > and LINK (Ableton Link)
-    {
-        auto& a = add (Kind::round, circ (ox + 330, 102, 9), "<", Theme::text, side);
-        a.press = [this, D] (bool down) { if (down) D().post (C::beatJump, 0, shifted() ? -64.0 : -32.0); };
-        auto& b = add (Kind::round, circ (ox + 376, 102, 9), ">", Theme::text, side);
-        b.press = [this, D] (bool down) { if (down) D().post (C::beatJump, 0, shifted() ? 64.0 : 32.0); };
-        auto& l = add (Kind::round, circ (ox + 421, 102, 13), "LINK", cGreen, side);
-        l.lit = [this] { return linkOn ? linkOn() : false; };
-        l.press = [this] (bool down) { if (down && onLink) onLink(); };
-    }
-
-    // ---- BACK / VIEW
-    {
-        auto& b = add (Kind::button, at (ox + 472, 102, 36, 16), "BACK", Theme::text, side);
-        b.press = [this] (bool down) { if (down && onBack) onBack(); };
-        auto& v = add (Kind::button, at (ox + 515, 102, 36, 16), "VIEW", Theme::text, side);
-        v.press = [this] (bool down) { if (down && onView) onView(); };
-    }
-
-    // ---- SLIP REVERSE, QUANTIZE, SLIP
-    {
-        auto& r = add (Kind::button, at (ox + 52, 155, 60, 16), "SLIP REVERSE", cInst, side);
-        r.lit = [D] { return D().reversing.load(); };
-        r.press = [this, D] (bool down)
+        auto& out = add (Kind::round, O (198, 140, 25), "", cOrange, side);
+        out.solid = true;
+        out.lit = [D] { return D().looping.load() || D().loopAdjustMode.load() == 2; };
+        out.press = [this, D] (bool down)
         {
-            if (shifted()) { if (down) D().post (C::reverseLatch); }
-            else D().post (down ? C::reverseDown : C::reverseUp);
+            if (! down) return;
+            auto& d = D();
+            if (shifted()) { d.loopAdjustMode.store (d.loopAdjustMode.load() == 2 ? 0 : 2); return; }
+            if (d.loopAdjustMode.load() == 2) d.loopAdjustMode.store (0);
+            else d.post (d.looping.load() ? C::loopDouble : C::loopOut);
         };
-        auto& q = add (Kind::button, at (ox + 472, 155, 40, 16), "QUANTIZE", cInst, side);
+        auto& four = add (Kind::button, R (300, 137, 104, 30), "4 BEAT LOOP / EXIT", cOrange, side);
+        four.lit = [D] { return D().looping.load(); };
+        four.press = [this, D] (bool down) { if (down) { D().loopAdjustMode.store (0); D().post (shifted() ? C::reloop : C::fourBeatExit); } };
+    }
+
+    // ---- QUANTIZE (SHIFT: set 1.1), SLIP (SHIFT: VINYL)
+    {
+        auto& q = add (Kind::button, R (560, 137, 50, 28), "QUANTIZE", cInst, side);
         q.lit = [D] { return D().quantize.load(); };
         q.press = [this, D] (bool down)
         {
@@ -168,7 +173,7 @@ void ControllerSkin::buildDeck (int side)
             const bool on = ! D().quantize.load();
             for (auto& d : engine.decks) d->quantize.store (on);
         };
-        auto& s = add (Kind::button, at (ox + 515, 155, 36, 16), "SLIP", cInst, side);
+        auto& s = add (Kind::button, R (623, 137, 46, 28), "SLIP", cInst, side);
         s.lit = [this, D] { return shifted() ? D().vinyl.load() : D().slip.load(); };
         s.press = [this, D] (bool down)
         {
@@ -178,9 +183,29 @@ void ControllerSkin::buildDeck (int side)
         };
     }
 
-    // ---- DECK SELECT, JOG FEEL
+    // ---- rotary selector (turn: browse, push: load), BACK, VIEW
     {
-        auto& d = add (Kind::round, circ (ox + 44, 222, 16), "", Theme::text, side);
+        add (Kind::selector, O (735, 135, 37), "BROWSE", Theme::text, side);
+        auto& b = add (Kind::button, R (705, 219, 50, 26), "BACK", Theme::text, side);
+        b.press = [this] (bool down) { if (down && onBack) onBack(); };
+        auto& v = add (Kind::button, R (763, 219, 50, 26), "VIEW", Theme::text, side);
+        v.press = [this] (bool down) { if (down && onView) onView(); };
+    }
+
+    // ---- SLIP REVERSE (SHIFT: REVERSE latch)
+    {
+        auto& r = add (Kind::button, R (135, 218, 84, 26), "SLIP REVERSE", cInst, side);
+        r.lit = [D] { return D().reversing.load(); };
+        r.press = [this, D] (bool down)
+        {
+            if (shifted()) { if (down) D().post (C::reverseLatch); }
+            else D().post (down ? C::reverseDown : C::reverseUp);
+        };
+    }
+
+    // ---- DECK SELECT, JOG ADJUST
+    {
+        auto& d = add (Kind::round, O (120, 312, 22), "", Theme::text, side);
         d.text = [this, side] { return juce::String (deckOf (side) + 1) + "/" + juce::String (deckOf (side) == side ? side + 3 : side + 1); };
         d.litCol = [this, side] { return Theme::deck (deckOf (side)); };
         d.lit = [] { return true; };
@@ -197,49 +222,76 @@ void ControllerSkin::buildDeck (int side)
             toast ((side == 0 ? "Left" : "Right") + juce::String (" side now plays DECK ") + juce::String (other + 1));
             if (onChanged) onChanged();
         };
-        auto& f = add (Kind::knob, circ (ox + 507, 218, 14), "JOG FEEL", Theme::text, side);
+        auto& f = add (Kind::knob, O (763, 305, 23), "JOG ADJUST", Theme::text, side);
         f.get = [this] { return jogFeel; };
         f.set = [this] (float v) { jogFeel = v; if (onChanged) onChanged(); };
     }
 
     // ---- jog wheel
-    add (Kind::jog, circ (ox + 275, 345, jogR), "", Theme::text, side);
-
-    // ---- SHIFT, 4 BEAT JUMP < >
     {
-        auto& s = add (Kind::button, at (ox + 50, 492, 40, 16), "SHIFT", Theme::text, side);
+        const auto jc = jogCentre (side);
+        add (Kind::jog, circ (jc.x, jc.y, jogR), "", Theme::text, side);
+    }
+
+    // ---- SHIFT, CUE/LOOP MEMORY (SHIFT: DELETE), SEARCH << >> (SHIFT: CUE/LOOP CALL)
+    {
+        auto& s = add (Kind::round, O (113, 698, 17), "SHIFT", Theme::text, side);
+        s.text = [] { return juce::String(); };
         s.lit = [this] { return shiftLatch; };
         s.press = [this] (bool down) { if (down) { shiftLatch = ! shiftLatch; usedShift = false; } };
-        auto& a = add (Kind::button, at (ox + 34, 540, 28, 22), "<", Theme::text, side);
-        a.press = [this, D] (bool down) { if (down) D().post (C::beatJump, 0, shifted() ? -16.0 : -4.0); };
-        auto& b = add (Kind::button, at (ox + 68, 540, 28, 22), ">", Theme::text, side);
-        b.press = [this, D] (bool down) { if (down) D().post (C::beatJump, 0, shifted() ? 16.0 : 4.0); };
+        auto& m = add (Kind::button, R (135, 746, 62, 22), "MEMORY", Theme::text, side);
+        m.press = [this, D] (bool down) { if (down) D().post (shifted() ? C::memoryDelete : C::memoryStore); };
+        auto& a = add (Kind::round, O (131, 808, 22), "<<", Theme::text, side);
+        a.press = [this, D] (bool down)
+        {
+            if (shifted()) { if (down) D().post (C::memoryPrev); return; }
+            D().post (C::searchHold, down ? -1 : 0);
+        };
+        auto& b = add (Kind::round, O (186, 808, 22), ">>", Theme::text, side);
+        b.press = [this, D] (bool down)
+        {
+            if (shifted()) { if (down) D().post (C::memoryNext); return; }
+            D().post (C::searchHold, down ? 1 : 0);
+        };
     }
 
     // ---- CUE, PLAY / PAUSE
     {
-        auto& cue = add (Kind::round, circ (ox + 62, 612, 34), "CUE", cOrange, side);
+        auto& cue = add (Kind::round, O (160, 918, 52), "CUE", cOrange, side);
         cue.lit = [D] { const auto& d = D(); return ! d.playing.load() && d.track() != nullptr && std::abs (d.posSec.load() - d.cueSec.load()) < 0.05; };
         cue.press = [this, D] (bool down)
         {
             if (shifted()) { if (down) D().post (C::jumpStart); return; }
             D().post (down ? C::cueDown : C::cueUp);
         };
-        auto& play = add (Kind::round, circ (ox + 62, 702, 34), "PLAY", cGreen, side);
+        auto& play = add (Kind::round, O (160, 1058, 52), "PLAY", cGreen, side);
         play.lit = [D] { return D().playing.load(); };
-        play.press = [this, D] (bool down) { if (down) D().post (shifted() ? C::jumpStart : C::playToggle); };
+        play.press = [this, D] (bool down) { if (down) D().post (C::playToggle); };
     }
 
-    // ---- PAD MODE (shift: the second row of modes), PAGE
+    // ---- BEAT SYNC (SHIFT: MASTER)
+    {
+        auto& s = add (Kind::round, O (773, 692, 21.4f), "BEAT\nSYNC", Theme::text, side);
+        s.lit = [this, D] { return shifted() ? D().syncMaster.load() : D().sync.load(); };
+        s.litCol = [this, D] { return D().syncMaster.load() && shifted() ? cOrange : cBlue; };
+        s.press = [this, side, D] (bool down)
+        {
+            if (! down) return;
+            if (shifted()) engine.setSyncMaster (D().syncMaster.load() ? -1 : deckOf (side));
+            else engine.toggleSync (deckOf (side));
+        };
+    }
+
+    // ---- PAD MODE (SHIFT: the second row of modes), PAGE (SHIFT: SAMPLER BANK)
     {
         struct M { const char* name; int mode, shiftMode; float x; };
-        for (auto m : { M { "HOT CUE", Ddj1000::hotCue, Ddj1000::keyboard, 159 }, M { "PAD FX1", Ddj1000::padFx1, Ddj1000::padFx2, 213 },
-                        M { "BEAT JUMP", Ddj1000::beatJump, Ddj1000::beatLoop, 267 }, M { "SAMPLER", Ddj1000::samplerMode, Ddj1000::keyShiftMode, 321 } })
+        for (auto m : { M { "HOT CUE", Ddj1000::hotCue, Ddj1000::keyboard, 293 }, M { "PAD FX1", Ddj1000::padFx1, Ddj1000::padFx2, 356 },
+                        M { "BEAT JUMP", Ddj1000::beatJump, Ddj1000::beatLoop, 430 }, M { "SAMPLER", Ddj1000::samplerMode, Ddj1000::keyShiftMode, 505 } })
         {
-            auto& b = add (Kind::button, at (ox + m.x, 592, 50, 16), m.name, cOrange, side);
+            auto& b = add (Kind::button, R (m.x, 883, 62, 22), m.name, cPurple, side);
             const int mode = m.mode, sm = m.shiftMode;
             b.lit = [this, side, mode, sm] { const int p = ctl.padMode[(size_t) deckOf (side)].load(); return p == mode || p == sm; };
-            b.text = [this, side, mode, sm, m]
+            b.text = [this, side, sm, m]
             {
                 static const char* sn[] { "", "", "", "", "KEYBOARD", "PAD FX2", "BEAT LOOP", "KEY SHIFT" };
                 return ctl.padMode[(size_t) deckOf (side)].load() == sm || shifted() ? juce::String (sn[sm]) : juce::String (m.name);
@@ -252,19 +304,19 @@ void ControllerSkin::buildDeck (int side)
                 ctl.padPage[(size_t) d].store (0);
             };
         }
-        auto& pl = add (Kind::button, at (ox + 372, 592, 22, 16), "<", cInst, side);
-        pl.lit = [this, side] { return ctl.padPage[(size_t) deckOf (side)].load() == 1; };
+        auto& pl = add (Kind::button, R (568, 883, 30, 22), "<", cInst, side);
+        pl.lit = [this, side] { return ctl.padPage[(size_t) deckOf (side)].load() == 0; };
         pl.press = [this, side] (bool down) { if (down) ctl.padPage[(size_t) deckOf (side)].store (0); };
-        auto& pr = add (Kind::button, at (ox + 398, 592, 22, 16), ">", cInst, side);
-        pr.lit = [this, side] { return ctl.padPage[(size_t) deckOf (side)].load() == 0; };
+        auto& pr = add (Kind::button, R (612, 883, 30, 22), ">", cInst, side);
+        pr.lit = [this, side] { return ctl.padPage[(size_t) deckOf (side)].load() == 1; };
         pr.press = [this, side] (bool down) { if (down) ctl.padPage[(size_t) deckOf (side)].store (1); };
     }
 
     // ---- 8 performance pads
     for (int p = 0; p < 8; ++p)
     {
-        const float x = ox + 141 + (float) (p % 4) * 70, y = 620 + (float) (p / 4) * 64;
-        auto& pad = add (Kind::pad, { x, y, 58, 54 }, {}, Theme::text, side);
+        const auto pc = P (295 + (float) (p % 4) * 98.0f, 973 + (float) (p / 4) * 98.0f);
+        auto& pad = add (Kind::pad, at (pc.x, pc.y, 82 * K, 82 * K), {}, Theme::text, side);
         pad.litCol = [this, side, p]
         {
             const int d = deckOf (side);
@@ -282,20 +334,11 @@ void ControllerSkin::buildDeck (int side)
         };
     }
 
-    // ---- BEAT SYNC (shift: MASTER), TEMPO RESET (shift: TEMPO RANGE), KEY SYNC (shift: MASTER TEMPO)
+    // ---- MASTER TEMPO (SHIFT: TEMPO RANGE), KEY SYNC, KEY RESET
     {
-        auto& s = add (Kind::button, at (ox + 446, 556, 36, 22), "BEAT\nSYNC", Theme::text, side);
-        s.lit = [this, D] { return shifted() ? D().syncMaster.load() : D().sync.load(); };
-        s.litCol = [this, D] { return D().syncMaster.load() && shifted() ? cOrange : cBlue; };
-        s.press = [this, side, D] (bool down)
-        {
-            if (! down) return;
-            if (shifted()) engine.setSyncMaster (D().syncMaster.load() ? -1 : deckOf (side));
-            else engine.toggleSync (deckOf (side));
-        };
-        auto& r = add (Kind::round, circ (ox + 446, 618, 10), "", cGreen, side);
-        r.lit = [D] { return std::abs (D().tempo.load()) < 0.0005f; };
-        r.press = [this, D] (bool down)
+        auto& mt = add (Kind::button, R (676, 880, 46, 30), "MASTER\nTEMPO", cInst, side);
+        mt.lit = [D] { return D().keylock.load(); };
+        mt.press = [this, D] (bool down)
         {
             if (! down) return;
             if (shifted())
@@ -304,23 +347,18 @@ void ControllerSkin::buildDeck (int side)
                 static const char* rn[] { "6%", "10%", "16%", "WIDE" };
                 toast ("Tempo range " + juce::String (rn[D().tempoRange.load()]));
             }
-            else D().tempo.store (0.0f);
+            else { D().keylock.store (! D().keylock.load()); toast (D().keylock.load() ? "MASTER TEMPO on (key lock)" : "MASTER TEMPO off"); }
         };
-        auto& k = add (Kind::button, at (ox + 446, 680, 36, 22), "KEY\nSYNC", Theme::text, side);
-        k.lit = [this, D] { return shifted() ? D().keylock.load() : D().keyShift.load() != 0; };
-        k.litCol = [] { return cBlue; };
-        k.press = [this, side, D] (bool down)
-        {
-            if (! down) return;
-            if (shifted()) { D().keylock.store (! D().keylock.load()); toast (D().keylock.load() ? "MASTER TEMPO on (key lock)" : "MASTER TEMPO off"); }
-            else if (D().keyShift.load() != 0) D().keyShift.store (0);
-            else engine.keySync (deckOf (side));
-        };
+        auto& k = add (Kind::button, R (676, 992, 46, 30), "KEY\nSYNC", cBlue, side);
+        k.lit = [D] { return D().keyShift.load() != 0; };
+        k.press = [this, side] (bool down) { if (down) engine.keySync (deckOf (side)); };
+        auto& kr = add (Kind::button, R (676, 1053, 46, 30), "KEY\nRESET", Theme::text, side);
+        kr.press = [D] (bool down) { if (down) D().keyShift.store (0); };
     }
 
-    // ---- TEMPO fader (top = minus)
+    // ---- TEMPO fader (top = minus). Double-click: back to 0
     {
-        auto& t = add (Kind::tempo, { ox + 480, 470, 34, 262 }, "TEMPO", Theme::text, side);
+        auto& t = add (Kind::tempo, { DX (side, 726), DY (760), 48 * K, DY (1085) - DY (760) }, "TEMPO", Theme::text, side);
         t.get = [D] { return 0.5f - D().tempo.load() * 0.5f; };
         t.set = [D] (float v) { float x = (0.5f - v) * 2.0f; if (std::abs (x) < 0.012f) x = 0.0f; D().tempo.store (x); };
     }
@@ -328,19 +366,12 @@ void ControllerSkin::buildDeck (int side)
 
 void ControllerSkin::buildMixer()
 {
-    const float X = mixX;
+    auto O = [] (float px, float py, float r) { return circ (MX (px), DY (py), r * K); };
+    auto R = [] (float px, float py, float w, float h) { return at (MX (px), DY (py), w * K, h * K); };
 
     // ---- MIC
     {
-        auto& m1 = add (Kind::knob, circ (X + 45, 92, 13), "MIC 1");
-        m1.get = [this] { return engine.mic1.load(); }; m1.set = [this] (float v) { engine.mic1.store (v); }; m1.def = 0.0f;
-        auto& m2 = add (Kind::knob, circ (X + 45, 136, 13), "MIC 2");
-        m2.get = [this] { return engine.mic2.load(); }; m2.set = [this] (float v) { engine.mic2.store (v); }; m2.def = 0.0f;
-        auto& hi = add (Kind::knob, circ (X + 45, 182, 12), "HI");
-        hi.get = [this] { return engine.micHi.load(); }; hi.set = [this] (float v) { engine.micHi.store (v); }; hi.bipolar = true;
-        auto& lo = add (Kind::knob, circ (X + 45, 226, 12), "LOW");
-        lo.get = [this] { return engine.micLow.load(); }; lo.set = [this] (float v) { engine.micLow.store (v); }; lo.bipolar = true;
-        auto& sw = add (Kind::sw3, at (X + 45, 284, 60, 14), "MIC");
+        auto& sw = add (Kind::sw3, R (micPx, 152, 62, 22), "MIC");
         sw.stepNames = { "OFF", "ON", "TALK" };
         sw.get = [this] { return (float) engine.micMode.load(); };
         sw.set = [this] (float v)
@@ -355,33 +386,57 @@ void ControllerSkin::buildMixer()
             engine.micMode.store (m);
             toast (m == 0 ? "MIC off" : m == 1 ? "MIC on (input 1 + 2)" : "MIC TALKOVER: the music dips while you talk");
         };
+        auto& m1 = add (Kind::knob, O (micPx, 215, 23), "MIC 1");
+        m1.get = [this] { return engine.mic1.load(); }; m1.set = [this] (float v) { engine.mic1.store (v); }; m1.def = 0.0f;
+        auto& m2 = add (Kind::knob, O (micPx, 300, 23), "MIC 2");
+        m2.get = [this] { return engine.mic2.load(); }; m2.set = [this] (float v) { engine.mic2.store (v); }; m2.def = 0.0f;
+        auto& hi = add (Kind::knob, O (micPx, 390, 23), "HI");
+        hi.get = [this] { return engine.micHi.load(); }; hi.set = [this] (float v) { engine.micHi.store (v); }; hi.bipolar = true;
+        auto& lo = add (Kind::knob, O (micPx, 483, 23), "LOW");
+        lo.get = [this] { return engine.micLow.load(); }; lo.set = [this] (float v) { engine.micLow.store (v); }; lo.bipolar = true;
     }
 
-    // ---- channel strips
+    // ---- SOUND COLOR FX: D.ECHO PITCH NOISE FILTER (SHIFT + D.ECHO: SPACE, SHIFT + NOISE: CRUSH)
+    {
+        struct T { const char* n; fx::ColorType t, alt; const char* altName; float x, y; };
+        for (auto t : { T { "D.ECHO", fx::ColorType::dubEcho, fx::ColorType::space, "SPACE", 850, 560 }, T { "PITCH", fx::ColorType::pitch, fx::ColorType::pitch, "PITCH", 895, 560 },
+                        T { "NOISE", fx::ColorType::noise, fx::ColorType::crush, "CRUSH", 850, 615 }, T { "FILTER", fx::ColorType::filter, fx::ColorType::filter, "FILTER", 895, 615 } })
+        {
+            auto& b = add (Kind::button, R (t.x, t.y, 40, 26), t.n, Theme::text);
+            const int type = (int) t.t, alt = (int) t.alt;
+            const juce::String name = t.n, altName = t.altName;
+            b.lit = [this, type, alt] { const int c = engine.colorType.load(); return c == type || c == alt; };
+            b.litCol = [] { return juce::Colours::white; };
+            b.text = [this, alt, type, name, altName] { return engine.colorType.load() == alt && alt != type ? altName : name; };
+            b.press = [this, type, alt] (bool down) { if (down) engine.colorType.store (shifted() ? alt : type); };
+        }
+    }
+
+    // ---- channel strips (left to right: 3 1 2 4)
     for (int s = 0; s < 4; ++s)
     {
         const int ch = stripChannel[s];
-        const float cx = X + stripX[s];
+        const float px = stripPx[s];
         auto& C = engine.channels[(size_t) ch];
 
-        auto& in = add (Kind::sw3, at (cx, 66, 58, 14), "INPUT");
-        in.stepNames = { "LINE", "A", "B" };
+        auto& in = add (Kind::sw3, R (px, 152, 62, 22), "INPUT");
+        in.stepNames = { "USB A", "LINE", "USB B" };
         in.get = [this, ch] { return (float) inputSel[(size_t) ch]; };
         in.set = [this, ch, &C] (float v)
         {
             inputSel[(size_t) ch] = juce::jlimit (0, 2, (int) v);
-            C.usbSource.store (inputSel[(size_t) ch] == 1);
-            if (inputSel[(size_t) ch] != 1) toast ("CH" + juce::String (ch + 1) + ": set to " + (inputSel[(size_t) ch] == 0 ? "PHONO/LINE" : "USB B") + " - the app's deck is muted on this channel");
+            C.usbSource.store (inputSel[(size_t) ch] == 0);
+            if (inputSel[(size_t) ch] != 0) toast ("CH" + juce::String (ch + 1) + ": set to " + (inputSel[(size_t) ch] == 1 ? "PHONO/LINE" : "USB B") + " - the app's deck is muted on this channel");
         };
 
-        auto& trim = add (Kind::knob, circ (cx, 108, 16), "TRIM");
+        auto& trim = add (Kind::knob, O (px, 215, 24), "TRIM");
         trim.get = [&C] { return C.trim.load(); }; trim.set = [&C] (float v) { C.trim.store (v); };
 
         const char* eqNames[] { "HI", "MID", "LOW" };
-        const float eqY[] { 165, 222, 279 };
+        const float eqY[] { 300, 390, 483 };
         for (int k = 0; k < 3; ++k)
         {
-            auto& eq = add (Kind::knob, circ (cx, eqY[k], 16), eqNames[k]);
+            auto& eq = add (Kind::knob, O (px, eqY[k], 24), eqNames[k]);
             eq.bipolar = true;
             std::atomic<float>* a = k == 0 ? &C.hi : k == 1 ? &C.mid : &C.low;
             const int stem = k == 0 ? Deck::vocal : k == 1 ? Deck::inst : Deck::drums;   // PART ISO: HI vocal, MID inst, LOW drums
@@ -398,55 +453,48 @@ void ControllerSkin::buildMixer()
             eq.litCol = [this, ch, k] { return partIso[(size_t) ch] ? (k == 0 ? cVocal : k == 1 ? cInst : cDrums) : juce::Colours::white; };
         }
 
-        auto& col = add (Kind::knob, circ (cx, 360, 19), "COLOR");
+        auto& col = add (Kind::knob, O (px, 585, 27), "COLOR");
         col.bipolar = true;
         col.get = [&C] { return C.color.load(); }; col.set = [&C] (float v) { C.color.store (v); };
 
-        auto& cue = add (Kind::button, at (cx, 437, 44, 16), "CUE", cOrange);
+        auto& cue = add (Kind::button, R (px, 695, 56, 22), "CUE", cOrange);
         cue.lit = [&C] { return C.cue.load(); };
         cue.press = [this, &C, ch] (bool down)
         {
             if (! down) return;
-            if (shifted()) { partIso[(size_t) ch] = ! partIso[(size_t) ch]; return; }
+            if (shifted())   // SHIFT + CUE: PART ISO (the EQ knobs turn the vocal / inst / drum parts up and down)
+            {
+                partIso[(size_t) ch] = ! partIso[(size_t) ch];
+                if (! partIso[(size_t) ch]) for (auto& l : engine.decks[(size_t) ch]->stemLevel) l.store (1.0f);
+                else
+                    for (int k = 0; k < 3; ++k)
+                        engine.decks[(size_t) ch]->stemLevel[(size_t) (k == 0 ? Deck::vocal : k == 1 ? Deck::inst : Deck::drums)].store (juce::jmin (1.0f, isoLevel[(size_t) ch][(size_t) k] * 2.0f));
+                toast (partIso[(size_t) ch] ? "CH" + juce::String (ch + 1) + " PART ISO: HI = vocal, MID = inst, LOW = drums" : "CH" + juce::String (ch + 1) + " EQ");
+                return;
+            }
             C.cue.store (! C.cue.load());
         };
-        auto& iso = add (Kind::button, at (cx, 455, 44, 11), "PART ISO", cPrintDim);
-        iso.lit = [this, ch] { return partIso[(size_t) ch]; };
-        iso.litCol = [] { return cVocal; };
-        iso.press = [this, ch] (bool down)
-        {
-            if (! down) return;
-            partIso[(size_t) ch] = ! partIso[(size_t) ch];
-            if (! partIso[(size_t) ch]) for (auto& l : engine.decks[(size_t) ch]->stemLevel) l.store (1.0f);
-            else
-                for (int k = 0; k < 3; ++k)
-                    engine.decks[(size_t) ch]->stemLevel[(size_t) (k == 0 ? Deck::vocal : k == 1 ? Deck::inst : Deck::drums)].store (juce::jmin (1.0f, isoLevel[(size_t) ch][(size_t) k] * 2.0f));
-            toast (partIso[(size_t) ch] ? "CH" + juce::String (ch + 1) + " PART ISO: HI = vocal, MID = inst, LOW = drums" : "CH" + juce::String (ch + 1) + " EQ");
-        };
-        auto& fxl = add (Kind::button, at (cx, 471, 44, 11), "BEAT FX", cBlue);
-        fxl.lit = [this, ch] { return engine.beatChannel.load() == ch; };
-        fxl.press = [this, ch] (bool down) { if (down) engine.beatChannel.store (ch); };
 
-        auto& f = add (Kind::vfader, { cx - 16, 488, 32, 118 }, "");
+        auto& f = add (Kind::vfader, { MX (px) - 18, DY (752), 36, DY (918) - DY (752) }, "");
         f.get = [&C] { return C.fader.load(); }; f.set = [&C] (float v) { C.fader.store (v); }; f.def = 1.0f;
 
-        auto& xf = add (Kind::sw3, at (cx, 634, 52, 16), "XF");
+        auto& xf = add (Kind::sw3, R (px, 966, 66, 28), "XF");
         xf.stepNames = { "A", "THRU", "B" };
         xf.get = [&C] { return (float) C.xf.load(); };
         xf.set = [&C] (float v) { C.xf.store (juce::jlimit (0, 2, (int) v)); };
     }
 
-    // ---- master
+    // ---- master column: MASTER LEVEL, BOOTH MONITOR, MASTER CUE
     {
-        auto& lv = add (Kind::knob, circ (X + 465, 52, 16), "MASTER LEVEL");
+        auto& lv = add (Kind::knob, O (mstPx, 215, 24), "MASTER LEVEL");
         lv.get = [this] { return juce::jlimit (0.0f, 1.0f, engine.masterVol.load() * 0.8f); };
         lv.set = [this] (float v) { engine.masterVol.store (v / 0.8f); };
         lv.def = 0.8f;
-        auto& bo = add (Kind::knob, circ (X + 465, 106, 13), "BOOTH LEVEL");
+        auto& bo = add (Kind::knob, O (mstPx, 300, 24), "BOOTH MONITOR");
         bo.get = [this] { return juce::jlimit (0.0f, 1.0f, engine.boothVol.load() * 0.8f); };
         bo.set = [this] (float v) { engine.boothVol.store (v / 0.8f); };
         bo.def = 0.8f;
-        auto& mc = add (Kind::button, at (X + 465, 289, 44, 16), "CUE", cOrange);
+        auto& mc = add (Kind::button, R (mstPx, 395, 56, 22), "CUE", cOrange);
         mc.lit = [this] { return engine.hardwareHeadphones.load() ? ctl.hardwareMasterCue.load() : engine.masterCue.load(); };
         mc.press = [this] (bool down)
         {
@@ -456,34 +504,16 @@ void ControllerSkin::buildMixer()
         };
     }
 
-    // ---- SOUND COLOR FX selectors
-    {
-        struct T { const char* n; fx::ColorType t; float x, y; };
-        for (auto t : { T { "SPACE", fx::ColorType::space, 28, 340 }, T { "D-ECHO", fx::ColorType::dubEcho, 66, 340 },
-                        T { "CRUSH", fx::ColorType::crush, 28, 364 }, T { "PITCH", fx::ColorType::pitch, 66, 364 },
-                        T { "NOISE", fx::ColorType::noise, 28, 388 }, T { "FILTER", fx::ColorType::filter, 66, 388 } })
-        {
-            auto& b = add (Kind::button, at (X + t.x, t.y, 34, 16), t.n, Theme::text);
-            const int type = (int) t.t;
-            b.lit = [this, type] { return engine.colorType.load() == type; };
-            b.litCol = [] { return juce::Colours::white; };
-            b.press = [this, type] (bool down) { if (down) engine.colorType.store (type); };
-        }
-    }
-
-    // ---- FX PART SELECT ring
-    add (Kind::ring, circ (X + 465, 368, 33), "FX PART SELECT");
-
     // ---- SAMPLER, HEADPHONES
     {
-        auto& sc = add (Kind::button, at (X + 45, 436, 40, 16), "CUE", cOrange);
+        auto& sc = add (Kind::button, R (micPx, 695, 56, 22), "CUE", cOrange);
         sc.lit = [this] { return engine.samplerCue.load(); };
         sc.press = [this] (bool down) { if (down) engine.samplerCue.store (! engine.samplerCue.load()); };
-        auto& sv = add (Kind::knob, circ (X + 45, 488, 16), "SAMPLER VOL");
+        auto& sv = add (Kind::knob, O (micPx, 760, 24), "SAMPLER VOL");
         sv.get = [this] { return engine.samplerVol.load(); }; sv.set = [this] (float v) { engine.samplerVol.store (v); }; sv.def = 0.8f;
-        auto& hm = add (Kind::knob, circ (X + 45, 560, 15), "MIX");
+        auto& hm = add (Kind::knob, O (micPx, 862, 24), "MIXING");
         hm.get = [this] { return engine.headMix.load(); }; hm.set = [this] (float v) { engine.headMix.store (v); }; hm.bipolar = true;
-        auto& hl = add (Kind::knob, circ (X + 45, 622, 15), "LEVEL");
+        auto& hl = add (Kind::knob, O (micPx, 962, 24), "LEVEL");
         hl.get = [this] { return juce::jlimit (0.0f, 1.0f, engine.headVol.load() * 0.7f); };
         hl.set = [this] (float v) { engine.headVol.store (v / 0.7f); };
         hl.def = 0.7f;
@@ -491,36 +521,32 @@ void ControllerSkin::buildMixer()
 
     // ---- crossfader
     {
-        auto& x = add (Kind::xfader, { X + 175, 690, 160, 36 }, "CROSSFADER");
+        auto& x = add (Kind::xfader, { MX (1048), DY (1095) - 15, MX (1292) - MX (1048), 30 }, "CROSSFADER");
         x.get = [this] { return engine.crossfader.load(); }; x.set = [this] (float v) { engine.crossfader.store (v); };
     }
 
-    // ---- BEAT FX
+    // ---- BEAT FX: BEAT < >, FX SELECT, CH SELECT, LEVEL/DEPTH, ON/OFF (SHIFT: momentary)
     {
-        auto& bl = add (Kind::button, at (X + 450, 478, 24, 15), "<", Theme::text);
+        auto& bl = add (Kind::button, R (mstPx - 24, 695, 38, 22), "<", Theme::text);
         bl.press = [this] (bool down) { if (down) engine.beatFrac.store (juce::jmax (0, engine.beatFrac.load() - 1)); };
-        auto& br = add (Kind::button, at (X + 480, 478, 24, 15), ">", Theme::text);
+        auto& br = add (Kind::button, R (mstPx + 24, 695, 38, 22), ">", Theme::text);
         br.press = [this] (bool down) { if (down) engine.beatFrac.store (juce::jmin (fx::numBeatFractions - 1, engine.beatFrac.load() + 1)); };
-        auto& auto_ = add (Kind::button, at (X + 450, 497, 24, 11), "AUTO", cPrintDim);
-        auto_.press = [this] (bool down) { if (down) { engine.beatFrac.store (5); toast ("BEAT FX: 1 beat"); } };
-        auto& tap = add (Kind::button, at (X + 480, 497, 24, 11), "TAP", cPrintDim);
-        tap.press = [this] (bool down) { if (down) engine.beatFrac.store (engine.beatFrac.load() == 5 ? 6 : 5); };
 
-        auto& type = add (Kind::steps, circ (X + 465, 534, 17), "FX SELECT");
+        auto& type = add (Kind::steps, O (mstPx, 778, 24), "FX SELECT");
         type.steps = (int) fx::BeatType::count;
         type.get = [this] { return (float) engine.beatType.load(); };
         type.set = [this] (float v) { engine.beatType.store (juce::jlimit (0, (int) fx::BeatType::count - 1, (int) v)); };
 
-        auto& chs = add (Kind::steps, circ (X + 465, 592, 14), "CH SELECT");
+        auto& chs = add (Kind::steps, O (mstPx, 886, 21), "CH SELECT");
         chs.steps = 7;
         chs.stepNames = { "1", "2", "3", "4", "MIC", "SP", "MST" };
         chs.get = [this] { for (int i = 0; i < 7; ++i) if (chPositions[i] == engine.beatChannel.load()) return (float) i; return 6.0f; };
         chs.set = [this] (float v) { engine.beatChannel.store (chPositions[juce::jlimit (0, 6, (int) v)]); };
 
-        auto& lvl = add (Kind::knob, circ (X + 465, 650, 16), "LEVEL/DEPTH");
+        auto& lvl = add (Kind::knob, O (mstPx, 982, 24), "LEVEL/DEPTH");
         lvl.get = [this] { return engine.beatLevel.load(); }; lvl.set = [this] (float v) { engine.beatLevel.store (v); };
 
-        auto& on = add (Kind::round, circ (X + 465, 713, 21), "", cBlue);
+        auto& on = add (Kind::round, O (mstPx, 1072, 33), "", cBlue);
         on.lit = [this] { return engine.beatOn.load(); };
         on.press = [this] (bool down)
         {
@@ -539,7 +565,7 @@ juce::Point<float> ControllerSkin::toDesign (juce::Point<float> p) const
 int ControllerSkin::sideAt (int x) const
 {
     const float dx = toDesign ({ (float) x, 0.0f }).x;
-    return dx < mixX ? 0 : dx > mixX + 510 ? 1 : -1;
+    return dx < mixX ? 0 : dx > mixX + mixW ? 1 : -1;
 }
 
 int ControllerSkin::hit (juce::Point<float> p) const
@@ -845,22 +871,14 @@ void ControllerSkin::frame()
         h = mix (h, fbits ((float) d.cueSec.load())); h = mix (h, fbits ((float) d.loopInSec.load()));
         const bool blink = d.track() != nullptr && d.track()->lengthSeconds() - d.posSec.load() < 30.0;
         h = mix (h, (juce::uint64) d.jogTouch.load());
-        const float ox = side == 0 ? 0.0f : 1055.0f;
-        const juce::Point<float> jc (ox + 275, 345);
+        const auto jc = jogCentre (side);
         const bool stateChanged = h != jogSig[(size_t) side];
         const bool timeChanged = stateChanged || moving || blink;   // position-only changes don't alter h when posSec is equal
-        if (stateChanged && ! moving) { jogSig[(size_t) side] = h; repaint (screenRect (circ (jc.x, jc.y, jogLedR + 14), 2)); }
+        if (stateChanged && ! moving) { jogSig[(size_t) side] = h; repaint (screenRect (circ (jc.x, jc.y, jogLedR + 4), 2)); }
         else if (timeChanged || frameCount % 15 == 0)
         {
             jogSig[(size_t) side] = h;
-            // moving: only the screen and the little platter marker need drawing
-            repaint (screenRect (circ (jc.x, jc.y, jogDispR + 2), 1));
-            const float rot = (float) std::fmod (shownPos[(size_t) deckOf (side)] * (100.0 / 3.0 / 60.0) * juce::MathConstants<double>::twoPi, juce::MathConstants<double>::twoPi);
-            const auto m = jc.getPointOnCircumference (jogLedR - 14, rot);
-            const auto mr = screenRect (circ (m.x, m.y, 4.0f), 1);
-            repaint (lastMarker[(size_t) side]);
-            repaint (mr);
-            lastMarker[(size_t) side] = mr;
+            repaint (screenRect (circ (jc.x, jc.y, jogDispR + 2), 1));   // moving: only the screen needs drawing
         }
     }
 
@@ -880,11 +898,8 @@ void ControllerSkin::frame()
         for (int s2 = 0; s2 < 4; ++s2) now[(size_t) s2] = seg (engine.channels[(size_t) stripChannel[s2]].peak.load());
         now[4] = seg (engine.masterPeakL.load()); now[5] = seg (engine.masterPeakR.load());
         now[6] = engine.micMode.load() != 0 ? seg (engine.micPeak.load()) + 16 * engine.micMode.load() : 0;
-        const juce::Rectangle<float> cols[] { { mixX + stripX[0] - 38, 130, 5, 168 }, { mixX + stripX[1] - 38, 130, 5, 168 },
-                                              { mixX + stripX[2] - 38, 130, 5, 168 }, { mixX + stripX[3] - 38, 130, 5, 168 },
-                                              { mixX + 449, 138, 10, 136 }, { mixX + 471, 138, 10, 136 }, { mixX + 74, 80, 4, 160 } };
         for (size_t k = 0; k < now.size(); ++k)
-            if (now[k] != meterSeg[k]) { meterSeg[k] = now[k]; repaint (screenRect (cols[k], 1)); }
+            if (now[k] != meterSeg[k]) { meterSeg[k] = now[k]; repaint (screenRect (meterRect ((int) k), 1)); }
     }
 
     // BEAT FX screen, toast, SHIFT hint
@@ -893,15 +908,15 @@ void ControllerSkin::frame()
         h = h * 64 + (juce::uint64) engine.beatFrac.load(); h = h * 8 + (juce::uint64) engine.beatChannel.load();
         h = h * 8 + (juce::uint64) (engine.beatStem.load() + 1); h = h * 2 + (juce::uint64) engine.beatOn.load();
         h = h * 128 + (juce::uint64) std::lround (engine.beatLevel.load() * 100.0f);
-        if (h != fxSig) { fxSig = h; repaint (screenRect ({ mixX + 428, 423, 74, 46 }, 2)); }
+        if (h != fxSig) { fxSig = h; repaint (screenRect (beatFxRect(), 2)); }
         const bool toastOn = toastText.isNotEmpty() && juce::Time::getMillisecondCounter() < toastUntil;
         const juce::uint64 g = (juce::uint64) toastText.hashCode64() * 4 + (juce::uint64) toastOn * 2 + (juce::uint64) shiftLatch + (juce::uint64) (dropSide + 1) * 1000003ULL;
         if (g != globalSig)
         {
             if ((g / 1000003ULL) != (globalSig / 1000003ULL)) repaint();   // drop highlight: whole skin
             globalSig = g;
-            repaint (screenRect ({ mixX + 40, 2, 430, 26 }, 2));
-            repaint (screenRect ({ mixX, 740, 510, 18 }, 2));
+            repaint (screenRect ({ mixX + 35, 2, 430, 26 }, 2));
+            repaint (screenRect ({ mixX, 738, mixW, 20 }, 2));
         }
     }
 }
@@ -939,16 +954,16 @@ void ControllerSkin::paint (juce::Graphics& g)
     // drop target / toast
     if (dropSide >= 0)
     {
-        const float ox = dropSide == 0 ? 0.0f : 1055.0f;
+        const auto pl = deckPlate (dropSide);
         g.setColour (Theme::accent.withAlpha (0.12f));
-        g.fillRoundedRectangle (ox + 8, 8, 537, 744, 10);
+        g.fillRoundedRectangle (pl, 10);
         g.setColour (Theme::accent);
-        g.drawRoundedRectangle (ox + 8, 8, 537, 744, 10, 2.5f);
-        txt (g, ox, 360, 545, 40, "LOAD TO DECK " + juce::String (deckOf (dropSide) + 1), 22, Theme::accent);
+        g.drawRoundedRectangle (pl, 10, 2.5f);
+        txt (g, pl.getX(), 360, pl.getWidth(), 40, "LOAD TO DECK " + juce::String (deckOf (dropSide) + 1), 22, Theme::accent);
     }
     if (toastText.isNotEmpty() && juce::Time::getMillisecondCounter() < toastUntil)
     {
-        auto r = juce::Rectangle<float> (mixX + 40, 4, 430, 22);
+        auto r = juce::Rectangle<float> (mixX + 35, 4, 430, 22);
         g.setColour (juce::Colours::black.withAlpha (0.85f));
         g.fillRoundedRectangle (r, 5);
         g.setColour (Theme::accent);
@@ -956,183 +971,292 @@ void ControllerSkin::paint (juce::Graphics& g)
         txt (g, r.getX(), r.getY(), r.getWidth(), r.getHeight(), toastText, 10.5f, Theme::text);
     }
     if (shiftLatch)
-        txt (g, mixX, 742, 510, 14, "SHIFT is on - the next button uses its second function", 9.5f, Theme::yellow);
+        txt (g, mixX, 742, mixW, 14, "SHIFT is on - the next button uses its second function", 9.5f, Theme::yellow);
 }
 
 void ControllerSkin::drawStatic (juce::Graphics& g)
 {
-    // body
+    // chassis
     juce::Rectangle<float> body (0, 0, designW, designH);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2b2b2f), 0, 0, juce::Colour (0xff1b1b1e), 0, designH, false));
-    g.fillRoundedRectangle (body, 16);
-    g.setColour (juce::Colour (0xff45454b));
-    g.drawRoundedRectangle (body.reduced (0.5f), 16, 1.2f);
+    g.setColour (juce::Colour (0xff0d0d0f));
+    g.fillRoundedRectangle (body, 14);
+    g.setColour (juce::Colour (0xff4a4a50));
+    g.drawRoundedRectangle (body.reduced (0.6f), 14, 1.2f);
 
-    // deck plates (fine brushed texture)
-    for (float ox : { 0.0f, 1055.0f })
-    {
-        juce::Rectangle<float> plate (ox + 8, 8, 537, 744);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff27272b), plate.getX(), plate.getY(), juce::Colour (0xff1e1e21), plate.getRight(), plate.getBottom(), false));
-        g.fillRoundedRectangle (plate, 10);
-        g.setColour (juce::Colours::white.withAlpha (0.025f));
-        for (float y = plate.getY() + 2; y < plate.getBottom(); y += 3) g.drawHorizontalLine ((int) y, plate.getX() + 4, plate.getRight() - 4);
-    }
-
-    // mixer: gloss black with a diagonal sheen
-    {
-        juce::Rectangle<float> mx (mixX, 0, 510, designH);
-        g.setColour (juce::Colour (0xff0c0c0e));
-        g.fillRect (mx);
-        juce::Path sheen;
-        sheen.startNewSubPath (mixX + 330, 0); sheen.lineTo (mixX + 510, 0); sheen.lineTo (mixX + 510, 300); sheen.lineTo (mixX + 300, 760); sheen.lineTo (mixX + 250, 760);
-        sheen.closeSubPath();
-        g.setColour (juce::Colours::white.withAlpha (0.035f));
-        g.fillPath (sheen);
-        g.setColour (juce::Colour (0xff35353a));
-        g.drawVerticalLine ((int) mixX, 0, designH);
-        g.drawVerticalLine ((int) mixX + 510, 0, designH);
-        // section rules
-        g.setColour (juce::Colour (0xff2a2a2f));
-        g.drawHorizontalLine (308, mixX + 8, mixX + 502);
-        g.drawHorizontalLine (404, mixX + 8, mixX + 502);
-        g.drawVerticalLine ((int) mixX + 88, 30, 760);
-        g.drawVerticalLine ((int) mixX + 424, 30, 760);
-    }
-
-    // ---- deck prints
+    // deck plates: dark brushed metal
     for (int side = 0; side < 2; ++side)
     {
-        const float ox = side == 0 ? 0.0f : 1055.0f;
-        txt (g, ox + 190, 39, 80, 14, "ACTIVE PART", 8.5f, cPrint, juce::Justification::centredLeft);
-        g.setColour (cPrintDim); g.drawHorizontalLine (58, ox + 20, ox + 184);
-        txt (g, ox + 20, 58, 166, 10, "SHIFT: SOLO PART", 6.5f, cPrintDim);
-        txt (g, ox + 330, 24, 46, 10, "CALL", 8, cPrint);
-        txt (g, ox + 388, 39, 70, 14, "CUE/LOOP", 8.5f, cPrint, juce::Justification::centredLeft);
-        txt (g, ox + 316, 58, 30, 8, "DELETE", 5.5f, cPrintDim); txt (g, ox + 362, 58, 30, 8, "MEMORY", 5.5f, cPrintDim);
-        txt (g, ox + 446, 79, 90, 10, "PUSH: LOAD", 7, cPrint);
-        txt (g, ox + 20, 75, 48, 10, "IN - 1/2X", 7.5f, cPrint); txt (g, ox + 76, 75, 48, 10, "OUT - 2X", 7.5f, cPrint);
-        txt (g, ox + 126, 75, 62, 10, "4 BEAT/EXIT", 7.5f, cPrint);
-        txt (g, ox + 180, 96, 40, 12, "LOOP", 8.5f, cPrint, juce::Justification::centredLeft);
-        txt (g, ox + 136, 121, 40, 8, "RELOOP", 5.5f, cPrintDim);
-        txt (g, ox + 318, 76, 72, 10, "8 BAR JUMP", 7.5f, cPrint);
-        txt (g, ox + 400, 120, 42, 8, "ABLETON", 5.5f, cPrintDim);
-        txt (g, ox + 30, 166, 46, 8, "LATCH", 5.5f, cPrintDim);
-        txt (g, ox + 452, 166, 40, 8, "SET 1.1", 5.5f, cPrintDim); txt (g, ox + 497, 166, 36, 8, "VINYL", 5.5f, cPrintDim);
-        txt (g, ox + 20, 186, 50, 18, "DECK\nSELECT", 7, cPrint);
-        txt (g, ox + 480, 186, 54, 10, "JOG FEEL", 7.5f, cPrint);
-        txt (g, ox + 478, 234, 20, 8, "LIGHT", 5.5f, cPrintDim); txt (g, ox + 516, 234, 24, 8, "HEAVY", 5.5f, cPrintDim);
-        txt (g, ox + 16, 512, 74, 10, "4 BEAT JUMP", 7, cPrint);
-        txt (g, ox + 16, 553, 74, 8, "SHIFT: 16 BEATS", 5.5f, cPrintDim);
-        txt (g, ox + 126, 573, 250, 10, "PAD MODE", 8, cPrint);
-        g.setColour (cPrintDim); g.drawHorizontalLine (578, ox + 136, ox + 225); g.drawHorizontalLine (578, ox + 278, ox + 344);
-        txt (g, ox + 356, 573, 58, 10, "PAGE", 8, cPrint);
-        txt (g, ox + 426, 538, 40, 8, "MASTER", 5.5f, cPrintDim);
-        txt (g, ox + 418, 594, 56, 9, "TEMPO RESET", 6.5f, cPrint);
-        txt (g, ox + 418, 630, 56, 8, "SHIFT: RANGE", 5.5f, cPrintDim);
-        txt (g, ox + 418, 694, 56, 8, "SHIFT: MT", 5.5f, cPrintDim);
-        txt (g, ox + 470, 738, 54, 12, "TEMPO", 8.5f, cPrint);
+        const auto plate = deckPlate (side);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff313134), plate.getX(), plate.getY(), juce::Colour (0xff1c1c1f), plate.getRight(), plate.getBottom(), false));
+        g.fillRoundedRectangle (plate, 9);
+        juce::Random rnd (17 + side);
+        for (float y = plate.getY() + 1; y < plate.getBottom() - 1; y += 1.5f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.012f + rnd.nextFloat() * 0.022f));
+            g.drawHorizontalLine ((int) y, plate.getX() + 3, plate.getRight() - 3);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.drawRoundedRectangle (plate.reduced (0.5f), 9, 1.0f);
+    }
 
-        // jog: textured outer ring (static part)
-        const juce::Point<float> jc (ox + 275, 345);
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
-        g.fillEllipse (circ (jc.x, jc.y + 4, jogR + 4));
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2e2e33), jc.x, jc.y - jogR, juce::Colour (0xff121214), jc.x, jc.y + jogR, false));
+    // mixer: gloss black between two silver rails
+    {
+        juce::Rectangle<float> mx (mixX, 0, mixW, designH);
+        g.setColour (juce::Colour (0xff0a0a0b));
+        g.fillRect (mx.reduced (0, 2));
+        juce::Path sheen;
+        sheen.startNewSubPath (mixX + 300, 2); sheen.lineTo (mixX + mixW, 2); sheen.lineTo (mixX + mixW, 260); sheen.lineTo (mixX + 260, designH - 2); sheen.lineTo (mixX + 200, designH - 2);
+        sheen.closeSubPath();
+        g.setColour (juce::Colours::white.withAlpha (0.03f));
+        g.fillPath (sheen);
+        for (float x : { mixX, mixX + mixW - 3 })
+        {
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff8a8a90), x, 0, juce::Colour (0xff3a3a3f), x + 3, 0, false));
+            g.fillRect (x, 2.0f, 3.0f, designH - 4);
+        }
+        // SOUND COLOR FX band: hatched grey panel
+        const juce::Rectangle<float> band (mixX + 4, DY (538), mixW - 8, DY (640) - DY (538));
+        g.setColour (juce::Colour (0xff1b1b1e));
+        g.fillRect (band);
+        g.saveState();
+        g.reduceClipRegion (band.toNearestInt());
+        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        for (float x = band.getX() - band.getHeight(); x < band.getRight(); x += 3.0f)
+            g.drawLine (x, band.getBottom(), x + band.getHeight(), band.getY(), 0.6f);
+        g.restoreState();
+        // SAMPLER / channel number band
+        g.setColour (juce::Colour (0xff232327));
+        g.fillRect (mixX + 4, DY (645), mixW - 8, DY (672) - DY (645));
+        // column rules
+        g.setColour (juce::Colour (0xff26262a));
+        g.drawVerticalLine ((int) MX (928), DY (95), DY (1040));
+        g.drawVerticalLine ((int) MX (1368), DY (95), DY (1150));
+    }
+
+    // ---- decks
+    for (int side = 0; side < 2; ++side)
+    {
+        auto T = [&] (float px, float py, const juce::String& s, float size, juce::Colour c, bool bold = true)
+        {
+            txtC (g, DX (side, px), DY (py), s, size, c, bold);
+        };
+        auto line = [&] (float px0, float px1, float py) { g.setColour (cPrintDim); g.drawHorizontalLine ((int) DY (py), DX (side, px0), DX (side, px1)); };
+
+        // jog: rubber ring with raised bumps and two rows of grip dots
+        const auto jc = jogCentre (side);
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillEllipse (circ (jc.x, jc.y + 4, jogR + 3));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a3f), jc.x - jogR, jc.y - jogR, juce::Colour (0xff141416), jc.x + jogR, jc.y + jogR, false));
         g.fillEllipse (circ (jc.x, jc.y, jogR));
-        g.setColour (juce::Colour (0xff0b0b0c));
+        const float bumpR = (jogR + jogLedR) * 0.5f + 2;
         for (int k = 0; k < 36; ++k)
         {
-            const float a = k * juce::MathConstants<float>::twoPi / 36.0f;
-            const auto p = jc.getPointOnCircumference (jogR - 12, a);
-            g.fillEllipse (circ (p.x, p.y, 7));
+            const float a = (k + 0.5f) * juce::MathConstants<float>::twoPi / 36.0f;
+            const auto p = jc.getPointOnCircumference (bumpR, a);
+            juce::Path bump;
+            bump.addRoundedRectangle (-10.5f, -15.0f, 21.0f, 30.0f, 9.5f);
+            bump.applyTransform (juce::AffineTransform::rotation (a).translated (p.x, p.y));
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillPath (bump, juce::AffineTransform::translation (0.8f, 1.8f));
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4e4e55), p.x - 9, p.y - 12, juce::Colour (0xff1e1e22), p.x + 9, p.y + 12, false));
+            g.fillPath (bump);
         }
-        g.setColour (juce::Colour (0xff3a3a40));
-        g.drawEllipse (circ (jc.x, jc.y, jogR - 1), 1.2f);
-        // engraved arc text
-        g.setFont (Theme::ui (7.0f, true));
-        g.setColour (cPrintDim);
-        g.drawText ("SHIFT + JOG: SEARCH", juce::Rectangle<float> (jc.x - 150, jc.y - jogR - 2, 120, 10), juce::Justification::centredLeft);
-
-        // tempo slot
         g.setColour (juce::Colour (0xff060607));
-        g.fillRoundedRectangle (ox + 494, 478, 6, 246, 3);
-        g.setColour (cPrintDim);
-        for (int k = 0; k <= 16; ++k)
+        for (int k = 0; k < 90; ++k)
         {
-            const float y = 489 + k * 14.0f;
-            g.drawHorizontalLine ((int) y, ox + 482, ox + (k == 8 ? 492.0f : 488.0f));
+            const float a = k * juce::MathConstants<float>::twoPi / 90.0f;
+            const auto p = jc.getPointOnCircumference (jogR - 5.5f, a);
+            g.fillEllipse (circ (p.x, p.y, 1.3f));
+            const auto q = jc.getPointOnCircumference (jogLedR + 6.0f, a + 0.035f);
+            g.fillEllipse (circ (q.x, q.y, 1.1f));
         }
-        g.setColour (cGreen.withAlpha (0.7f));
-        g.drawHorizontalLine (601, ox + 480, ox + 492);
+        g.setColour (juce::Colour (0xff4c4c52));
+        g.drawEllipse (circ (jc.x, jc.y, jogR - 0.6f), 1.2f);
+
+        // printed around the jog: GRID ADJUST / SLIDE (SHIFT + top / ring), - REV and + FWD
+        arcText (g, jc, jogR + 5, -0.80f, "GRID ADJUST / SLIDE", 6.5f, cPrintDim);
+        {
+            const float pi = juce::MathConstants<float>::pi;
+            juce::Path a1, a2;
+            a1.addCentredArc (jc.x, jc.y, jogR + 7, jogR + 7, 0, pi * 1.05f, pi * 1.17f, true);
+            a2.addCentredArc (jc.x, jc.y, jogR + 7, jogR + 7, 0, pi * 0.95f, pi * 0.83f, true);
+            g.setColour (cPrintDim);
+            for (auto* p : { &a1, &a2 })
+            {
+                g.strokePath (*p, juce::PathStrokeType (0.9f));
+                juce::Path head; head.addArrow ({ p->getPointAlongPath (p->getLength() - 6.0f), p->getPointAlongPath (p->getLength()) }, 0.0f, 5.0f, 6.0f);
+                g.fillPath (head);
+            }
+            T (300, 812, juce::String::fromUTF8 ("\xe2\x88\x92"), 9, cPrint); T (300, 830, "REV", 7, cPrint);
+            T (584, 812, "+", 9, cPrint); T (584, 830, "FWD", 7, cPrint);
+        }
+
+        T (120, 101, juce::String::fromUTF8 ("IN \xc2\xb7 1/2X"), 7.5f, cPrint);
+        T (198, 101, juce::String::fromUTF8 ("OUT \xc2\xb7 2X"), 7.5f, cPrint);
+        T (120, 174, "IN ADJUST", 6, cPrintDim);
+        T (198, 174, "OUT ADJUST / RELOOP", 6, cPrintDim);
+        T (300, 162, "ACTIVE LOOP", 6, cPrintDim);
+        T (560, 162, "SET 1.1", 6, cPrintDim);
+        T (623, 162, "VINYL", 6, cPrintDim);
+        T (735, 186, "PUSH: LOAD", 6.5f, cPrint);
+        T (135, 242, "REVERSE", 6, cPrintDim);
+        T (705, 243, "LIBRARY", 6, cPrintDim);
+        T (763, 243, "BIG LIST", 6, cPrintDim);
+        T (120, 264, "DECK", 7.5f, cPrint); T (120, 278, "SELECT", 7.5f, cPrint);
+        T (763, 268, "JOG ADJUST", 7.5f, cPrint);
+        T (743, 340, "LIGHT", 5.5f, cPrintDim); T (785, 340, "HEAVY", 5.5f, cPrintDim);
+        T (113, 674, "SHIFT", 7, cPrint);
+        T (128, 724, "CUE / LOOP", 6.5f, cPrint);
+        {
+            const juce::Rectangle<float> del (DX (side, 168), DY (724) - 4.5f, 16, 9);
+            g.setColour (cPrintDim); g.fillRoundedRectangle (del, 1.5f);
+            txt (g, del.getX(), del.getY(), del.getWidth(), del.getHeight(), "DEL", 5.5f, juce::Colours::black);
+        }
+        T (158, 779, "SEARCH", 7, cPrint);
+        T (158, 840, "CUE/LOOP CALL", 6, cPrintDim);
+        T (773, 722, "MASTER", 6, cPrintDim);
+        T (160, 996, "PLAY/PAUSE", 7, cPrint);
+
+        T (400, 862, "PAD MODE", 7.5f, cPrint);
+        line (262, 360, 862); line (440, 536, 862);
+        T (590, 862, "PAGE", 7.5f, cPrint);
+        line (552, 568, 862); line (612, 628, 862);
+        {
+            const char* sub[] { "KEYBOARD", "PAD FX 2", "BEAT LOOP", "KEY SHIFT" };
+            const float xs[] { 293, 356, 430, 505 };
+            for (int k = 0; k < 4; ++k)
+            {
+                const juce::Rectangle<float> r (DX (side, xs[k]) - 22, DY (906) - 4.5f, 44, 9);
+                g.setColour (juce::Colour (0xff4a4a50)); g.fillRoundedRectangle (r, 1.5f);
+                txt (g, r.getX(), r.getY(), r.getWidth(), r.getHeight(), sub[k], 5.5f, juce::Colours::white);
+            }
+            const juce::Rectangle<float> r (DX (side, 590) - 26, DY (906) - 4.5f, 52, 9);
+            g.setColour (juce::Colour (0xff4a4a50)); g.fillRoundedRectangle (r, 1.5f);
+            txt (g, r.getX(), r.getY(), r.getWidth(), r.getHeight(), juce::String::fromUTF8 ("\xe2\x97\x80 SAMPLER BANK \xe2\x96\xb6"), 5.5f, juce::Colours::white);
+            const juce::Rectangle<float> tr (DX (side, 676) - 22, DY (911) - 4.5f, 44, 9);
+            g.setColour (juce::Colour (0xff4a4a50)); g.fillRoundedRectangle (tr, 1.5f);
+            txt (g, tr.getX(), tr.getY(), tr.getWidth(), tr.getHeight(), "TEMPO RANGE", 5.5f, juce::Colours::white);
+        }
+
+        // tempo: frame, slot, scale
+        {
+            const juce::Rectangle<float> fr (DX (side, 712), DY (733), 62 * K + 14, DY (1118) - DY (733));
+            g.setColour (juce::Colour (0xff111113)); g.fillRoundedRectangle (fr, 4);
+            g.setColour (juce::Colour (0xff55555c)); g.drawRoundedRectangle (fr.reduced (0.5f), 4, 1.0f);
+            const float sx = DX (side, 750);
+            g.setColour (juce::Colour (0xff030304));
+            g.fillRoundedRectangle (sx - 2.5f, DY (770), 5, DY (1075) - DY (770), 2.5f);
+            g.setColour (cPrintDim);
+            for (int k = 0; k <= 16; ++k)
+            {
+                const float y = DY (770) + 11.0f + k * ((DY (1075) - DY (770) - 22.0f) / 16.0f);
+                g.drawHorizontalLine ((int) y, DX (side, 717), DX (side, k == 8 ? 731.0f : 725.0f));
+            }
+            g.setColour (cGreen.withAlpha (0.8f));
+            g.fillEllipse (circ (DX (side, 721), DY (922), 1.6f));
+            T (750, 1102, "TEMPO", 7, cPrint);
+        }
     }
 
     // ---- mixer prints
     {
-        const float X = mixX;
-        txt (g, X + 120, 4, 270, 24, "VEGA PRODUCTIONS", 15, Theme::gold);
-        txt (g, X + 10, 30, 70, 12, "MIC", 9, cPrint);
-        txt (g, X + 10, 63, 70, 8, "MIC 1", 6.5f, cPrint); txt (g, X + 10, 107, 70, 8, "MIC 2", 6.5f, cPrint);
-        txt (g, X + 10, 154, 70, 8, "HI", 6.5f, cPrint); txt (g, X + 10, 198, 70, 8, "LOW", 6.5f, cPrint);
-        txt (g, X + 6, 270, 78, 8, "OFF  ON  TALKOVER", 5.5f, cPrintDim);
+        auto T = [&] (float px, float py, const juce::String& s, float size, juce::Colour c, bool bold = true) { txtC (g, MX (px), DY (py), s, size, c, bold); };
+        auto range = [&] (float px, float py, const char* lo, const char* hi)
+        {
+            T (px - 21, py, juce::String::fromUTF8 (lo), 5.5f, cPrintDim);
+            T (px + 21, py, juce::String::fromUTF8 (hi), 5.5f, cPrintDim);
+        };
+        const char* inf = "\xe2\x88\x92\xe2\x88\x9e";
+        txt (g, MX (1040), DY (90), MX (1260) - MX (1040), 18, "VEGA PRODUCTIONS", 11.5f, Theme::gold);
+
+        // MIC column
+        T (micPx, 103, "MIC", 8.5f, cPrint);
+        T (micPx, 129, "OFF  ON  TALKOVER", 5.5f, cPrintDim);
+        T (micPx, 169, "MIC 1", 7, cPrint); T (micPx, 254, "MIC 2", 7, cPrint);
+        T (micPx + 44, 290, "LEVEL", 5.5f, cPrintDim);
+        range (micPx, 245, inf, "0"); range (micPx, 330, inf, "0");
+        T (micPx, 344, "HI", 7, cPrint); T (micPx, 436, "LOW", 7, cPrint);
+        range (micPx, 418, "-12", "+12"); range (micPx, 512, "-12", "+12");
+        T (micPx + 44, 440, "EQ", 6, cPrintDim);
+        T (micPx, 588, "SOUND COLOR FX", 6.5f, cPrint);
+        T (micPx, 658, "SAMPLER", 8, cPrint);
+        T (micPx, 714, "SAMPLER VOL", 6.5f, cPrint);
+        range (micPx, 793, inf, "0");
+        {
+            const juce::Rectangle<float> hb (MX (micPx) - 34, DY (812) - 6, 68, 12);
+            g.setColour (juce::Colour (0xff2a2a2e)); g.fillRect (hb);
+            txt (g, hb.getX(), hb.getY(), hb.getWidth(), hb.getHeight(), "HEADPHONES", 7, cPrint);
+        }
+        T (micPx, 822, "MIXING", 6.5f, cPrint);
+        range (micPx, 903, "CUE", "MASTER");
+        T (micPx, 920, "LEVEL", 6.5f, cPrint);
+        range (micPx, 993, inf, "0");
+        T (micPx, 1076, "PERFORMANCE", 6.5f, cPrint);
+        T (micPx, 1089, "DJ CONTROLLER", 6.5f, cPrint);
+        T (micPx, 1110, "VEGA DJ-4", 12, Theme::text);
+
+        // channel strips
         for (int s = 0; s < 4; ++s)
         {
-            const float cx = X + stripX[s];
-            txt (g, cx - 30, 49, 60, 9, "LINE    A    B", 6, cPrintDim);
-            txt (g, cx - 30, 77, 60, 9, "TRIM", 8, cPrint);
-            txt (g, cx - 30, 134, 60, 9, "HI", 8, cPrint);
-            txt (g, cx - 30, 191, 60, 9, "MID", 8, cPrint);
-            txt (g, cx - 30, 248, 60, 9, "LOW", 8, cPrint);
-            txt (g, cx - 30, 318, 60, 10, "COLOR", 8, cPrint);
-            txt (g, cx - 32, 376, 20, 8, "LOW", 5.5f, cPrintDim); txt (g, cx + 12, 376, 20, 8, "HI", 5.5f, cPrintDim);
-            txt (g, cx - 30, 408, 60, 18, juce::String (stripChannel[s] + 1), 16, Theme::text);
-            // fader slot + scale
-            g.setColour (juce::Colour (0xff050506));
-            g.fillRoundedRectangle (cx - 3, 494, 6, 106, 3);
-            g.setColour (cPrintDim);
+            const float px = stripPx[s];
+            T (px, 129, "USB A  LINE  USB B", 5.5f, cPrintDim);
+            T (px, 169, "TRIM", 7, cPrint); range (px, 245, inf, "+9");
+            T (px, 254, "HI", 7, cPrint); range (px, 330, "-26", "+6");
+            T (px, 344, "MID", 7, cPrint); range (px, 418, "-26", "+6");
+            T (px, 436, "LOW", 7, cPrint); range (px, 512, "-26", "+6");
+            T (px + 44, 398, "EQ", 6, cPrintDim);
+            T (px, 538, "COLOR", 7, cPrint);
+            range (px, 624, "LOW", "HI");
+            T (px, 659, juce::String (stripChannel[s] + 1), 14, Theme::text);
+            T (px, 717, "PART ISO", 5.5f, cPrintDim);
+            // fader slot + scale 10 .. 0
+            const float cx = MX (px);
+            g.setColour (juce::Colour (0xff030304));
+            g.fillRoundedRectangle (cx - 2.5f, DY (760), 5, DY (910) - DY (760), 2.5f);
             for (int k = 0; k <= 10; ++k)
             {
-                const float y = 499 + k * 9.6f;
-                g.drawHorizontalLine ((int) y, cx - 24, cx - 18); g.drawHorizontalLine ((int) y, cx + 18, cx + 24);
+                const float y = DY (752) + 11 + k * ((DY (918) - DY (752) - 22) / 10.0f);
+                g.setColour (cPrintDim);
+                g.drawHorizontalLine ((int) y, cx + 21, cx + 25);
+                txt (g, cx + 26, y - 4, 12, 8, juce::String (10 - k), 5.5f, cPrintDim, juce::Justification::centredLeft);
             }
-            txt (g, cx - 30, 616, 60, 8, "A  THRU  B", 6, cPrintDim);
-            // meter frame
-            g.setColour (juce::Colour (0xff050506));
-            g.fillRect (cx - 39.0f, 128.0f, 7.0f, 172.0f);
+            T (px, 934, "A   THRU   B", 5.5f, cPrintDim);
+            // meter well
+            const auto m = meterRect (s);
+            g.setColour (juce::Colour (0xff030304));
+            g.fillRect (m.expanded (1.0f));
         }
-        txt (g, X + 120, 646, 270, 10, "CROSSFADER ASSIGN", 7.5f, cPrint);
+        txt (g, MX (930), DY (1009) - 5, MX (1368) - MX (930), 10, "CROSS FADER ASSIGN", 6.5f, cPrint);
         g.setColour (cPrintDim);
-        g.drawHorizontalLine (651, X + 100, X + 160); g.drawHorizontalLine (651, X + 350, X + 410);
-        txt (g, X + 150, 694, 20, 26, "A", 13, cPrint); txt (g, X + 340, 694, 20, 26, "B", 13, cPrint);
-        g.setColour (juce::Colour (0xff050506));
-        g.fillRoundedRectangle (X + 185, 705, 140, 6, 3);
+        g.drawHorizontalLine ((int) DY (1009), MX (935), MX (1105)); g.drawHorizontalLine ((int) DY (1009), MX (1235), MX (1362));
+
+        // crossfader slot
+        T (1028, 1095, "A", 11, cPrint); T (1312, 1095, "B", 11, cPrint);
+        g.setColour (juce::Colour (0xff030304));
+        g.fillRoundedRectangle (MX (1058), DY (1095) - 2.5f, MX (1282) - MX (1058), 5, 2.5f);
+        g.setColour (cPrintDim);
         for (int k = 0; k <= 10; ++k)
         {
-            const float x = X + 186 + k * 13.8f;
-            g.setColour (cPrintDim);
-            g.drawVerticalLine ((int) x, 694, 700); g.drawVerticalLine ((int) x, 716, 722);
+            const float x = MX (1060) + k * (MX (1280) - MX (1060)) / 10.0f;
+            g.drawVerticalLine ((int) x, DY (1095) - 13, DY (1095) - 9);
         }
-        txt (g, X + 430, 20, 70, 10, "MASTER LEVEL", 7, cPrint);
-        txt (g, X + 430, 82, 70, 10, "BOOTH LEVEL", 7, cPrint);
-        txt (g, X + 422, 126, 86, 8, "L  dB  R", 6, cPrintDim);
-        g.setColour (juce::Colour (0xff050506));
-        g.fillRect (X + 448.0f, 136.0f, 12.0f, 140.0f);
-        g.fillRect (X + 470.0f, 136.0f, 12.0f, 140.0f);
-        txt (g, X + 6, 316, 80, 10, "SOUND COLOR FX", 7, cPrint);
-        txt (g, X + 428, 320, 74, 10, "FX PART SELECT", 7, cPrint);
-        txt (g, X + 10, 412, 70, 12, "SAMPLER", 9, cPrint);
-        txt (g, X + 6, 456, 78, 10, "SAMPLER VOL", 7.5f, cPrint);
-        txt (g, X + 6, 514, 78, 12, "HEADPHONES", 8.5f, cPrint);
-        txt (g, X + 10, 530, 70, 8, "MIX", 7, cPrint);
-        txt (g, X + 18, 576, 30, 8, "CUE", 5.5f, cPrintDim); txt (g, X + 44, 576, 40, 8, "MASTER", 5.5f, cPrintDim);
-        txt (g, X + 10, 592, 70, 8, "LEVEL", 7, cPrint);
-        txt (g, X + 6, 680, 80, 10, "PERFORMANCE", 7.5f, cPrint);
-        txt (g, X + 6, 690, 80, 10, "DJ CONTROLLER", 7.5f, cPrint);
-        txt (g, X + 6, 704, 80, 18, "VEGA DJ-4", 13, Theme::text);
-        txt (g, X + 430, 410, 70, 12, "BEAT FX", 9.5f, cPrint);
-        txt (g, X + 430, 486, 70, 8, "", 6, cPrintDim);
-        txt (g, X + 437, 552, 56, 8, "", 6, cPrintDim);
-        txt (g, X + 430, 627, 70, 9, "LEVEL/DEPTH", 7, cPrint);
-        txt (g, X + 430, 734, 70, 9, "ON/OFF", 7, cPrint);
-        txt (g, X + 428, 744, 74, 8, "SHIFT: RELEASE FX", 5.5f, cPrintDim);
+        T (1170, 1132, "CROSSFADER", 6, cPrintDim);
+
+        // master column
+        T (mstPx, 103, "MASTER", 8.5f, cPrint);
+        T (mstPx - 51, 129, "L    R", 5.5f, cPrintDim);
+        T (mstPx, 169, "MASTER LEVEL", 6.5f, cPrint); range (mstPx, 245, inf, "0");
+        T (mstPx, 254, "BOOTH MONITOR", 6.5f, cPrint); range (mstPx, 330, inf, "0");
+        T (mstPx, 368, "MASTER CUE", 6.5f, cPrint);
+        for (int k = 4; k < 6; ++k) { const auto m = meterRect (k); g.setColour (juce::Colour (0xff030304)); g.fillRect (m.expanded (1.0f)); }
+        T (mstPx, 658, "BEAT FX", 8, cPrint);
+        T (mstPx, 718, "BEAT", 6, cPrintDim);
+        T (mstPx, 734, "FX SELECT", 6.5f, cPrint);
+        T (mstPx, 824, "CH SELECT", 6.5f, cPrint);
+        T (mstPx, 938, "LEVEL/DEPTH", 6.5f, cPrint);
+        T (mstPx, 1117, "ON/OFF", 6.5f, cPrint);
+        T (mstPx, 1132, "SHIFT: RELEASE FX", 5.5f, cPrintDim);
+        { const auto m = meterRect (6); g.setColour (juce::Colour (0xff030304)); g.fillRect (m.expanded (1.0f)); }
     }
 }
 
@@ -1201,9 +1325,15 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             if (lit) glow (g, r, lc, 3, false);
             g.setColour (down ? juce::Colour (0xff060607) : juce::Colour (0xff141416));
             g.fillRoundedRectangle (r, 3);
-            g.setColour (lit ? lc : (over ? juce::Colour (0xff6a6a72) : juce::Colour (0xff3a3a40)));
-            g.drawRoundedRectangle (r.reduced (0.5f), 3, lit ? 1.4f : 1.0f);
-            const float fs = juce::jlimit (5.5f, 9.0f, r.getHeight() * (label.containsChar ('\n') ? 0.36f : 0.55f));
+            const bool coloured = c.col != Theme::text && c.col != cPrintDim;
+            g.setColour (lit ? lc : over ? juce::Colour (0xff7a7a82) : coloured ? c.col.withMultipliedAlpha (0.55f) : juce::Colour (0xff4a4a50));
+            g.drawRoundedRectangle (r.reduced (0.5f), 3, lit ? 1.5f : 1.1f);
+            float fs = juce::jlimit (5.5f, 9.0f, r.getHeight() * (label.containsChar ('\n') ? 0.36f : 0.55f));
+            {
+                float widest = 0;
+                for (auto& line : juce::StringArray::fromLines (label)) widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidth (Theme::ui (fs, true), line));
+                if (widest > r.getWidth() - 5) fs = juce::jmax (5.0f, fs * (r.getWidth() - 5) / widest);
+            }
             const bool printOnly = c.col == cPrintDim && ! lit;
             txt (g, r.getX() + 1, r.getY(), r.getWidth() - 2, r.getHeight(), label, fs,
                  lit ? lc.brighter (0.3f) : printOnly ? cPrintDim : lc.withMultipliedAlpha (lc == Theme::text ? 0.8f : 0.6f));
@@ -1215,11 +1345,19 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             const auto ctr = r.getCentre();
             const float rad = r.getWidth() * 0.5f;
             const juce::String label = c.text ? c.text() : c.label;
-            const bool ringStyle = rad > 15;      // loop / cue / play / FX ON: lit ring
+            const bool ringStyle = rad > 16;      // cue / play / FX ON: lit ring
             if (lit) glow (g, r, lc, 0, true);
             g.setColour (juce::Colours::black.withAlpha (0.5f));
             g.fillEllipse (r.translated (0, 2));
-            if (ringStyle)
+            if (c.solid)                          // LOOP IN / OUT: the whole cap glows
+            {
+                g.setGradientFill (juce::ColourGradient (lit ? lc.brighter (0.5f) : lc.darker (0.35f), ctr.x - rad * 0.3f, ctr.y - rad * 0.4f,
+                                                         lit ? lc.darker (0.2f) : lc.darker (0.9f), ctr.x + rad, ctr.y + rad, true));
+                g.fillEllipse (r);
+                g.setColour (down ? juce::Colours::black.withAlpha (0.3f) : (over ? juce::Colours::white.withAlpha (0.25f) : juce::Colours::black.withAlpha (0.35f)));
+                g.drawEllipse (r.reduced (0.6f), 1.2f);
+            }
+            else if (ringStyle)
             {
                 g.setColour (lit ? lc : lc.withMultipliedAlpha (0.35f));
                 g.fillEllipse (r);
@@ -1245,7 +1383,16 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
                 g.fillEllipse (r);
                 g.setColour (lit ? lc : (over ? juce::Colour (0xff70707a) : juce::Colour (0xff44444a)));
                 g.drawEllipse (r.reduced (0.5f), lit ? 1.6f : 1.0f);
-                if (label.isNotEmpty())
+                if (label == "<<" || label == ">>")   // SEARCH: double arrow
+                {
+                    const float s = rad * 0.3f, dir = label == ">>" ? 1.0f : -1.0f;
+                    juce::Path p;
+                    for (float o : { -s * 0.9f, s * 0.9f })
+                        p.addTriangle (ctr.x + o - dir * s, ctr.y - s, ctr.x + o - dir * s, ctr.y + s, ctr.x + o + dir * s * 0.8f, ctr.y);
+                    g.setColour (cPrint);
+                    g.fillPath (p);
+                }
+                else if (label.isNotEmpty())
                     txtC (g, ctr.x, ctr.y, label, juce::jlimit (6.0f, 10.0f, rad * (label.length() > 2 ? 0.5f : 0.8f)), lit ? lc.brighter (0.4f) : cPrint);
             }
             break;
@@ -1420,12 +1567,12 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
 
     const double shown = shownPos[(size_t) di];
     const float rot = (float) std::fmod (shown * (100.0 / 3.0 / 60.0) * juce::MathConstants<double>::twoPi, juce::MathConstants<double>::twoPi);
-    const float R = jogDispR;
+    const float R = 100.0f;                     // the screen is drawn at radius 100 and scaled to jogDispR
     const auto disp = circ (ctr.x, ctr.y, R);
 
-    // everything that only changes with the deck / touch / sync state is drawn once into an image (cheap to redraw per frame)
+    // platter, silver edge and the screen's bezel only change with the deck / touch / sync state: drawn once into an image
     const float px = scale * juce::jmax (1.0f, staticScale);
-    const float RR = jogLedR + 14;
+    const float RR = jogLedR + 3;
     const auto layerArea = circ (ctr.x, ctr.y, RR);
     const juce::uint64 key = (juce::uint64) di | ((juce::uint64) touched << 3) | ((juce::uint64) d.sync.load() << 4) | ((juce::uint64) d.syncMaster.load() << 5)
                              | ((juce::uint64) std::lround (px * 1000.0f) << 8);
@@ -1437,49 +1584,44 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
         layer = juce::Image (juce::Image::ARGB, size, size, true);
         juce::Graphics lg (layer);
         lg.addTransform (juce::AffineTransform::translation (-(ctr.x - RR), -(ctr.y - RR)).scaled (px));
-        // LED ring
-        for (int k = 4; k >= 1; --k)
-        {
-            lg.setColour (col.withAlpha ((touched ? 0.12f : 0.07f) * (5 - k)));
-            lg.drawEllipse (circ (ctr.x, ctr.y, jogLedR + 1), (float) k * 3.0f);
-        }
-        lg.setColour (col.withAlpha (touched ? 1.0f : 0.8f));
-        lg.drawEllipse (circ (ctr.x, ctr.y, jogLedR + 1), 2.2f);
-        // platter
-        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xff1c1c20), ctr.x - 80, ctr.y - 120, juce::Colour (0xff060607), ctr.x + 80, ctr.y + 120, false));
-        lg.fillEllipse (circ (ctr.x, ctr.y, jogLedR - 3));
-        lg.setColour (juce::Colours::white.withAlpha (0.03f));
-        for (int k = 0; k < 3; ++k) lg.drawEllipse (circ (ctr.x, ctr.y, jogDispR + 20 + k * 9.0f), 0.8f);
-        // bezel: DECK, deck numbers, SYNC / BEAT SYNC / MASTER
-        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a40), ctr.x, ctr.y - R - 14, juce::Colour (0xff121214), ctr.x, ctr.y + R + 14, false));
+        // silver platter edge (glows in the deck colour while touched)
+        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xffe4e4ea), ctr.x - jogLedR, ctr.y - jogLedR, juce::Colour (0xff5a5a62), ctr.x + jogLedR, ctr.y + jogLedR, false));
+        lg.fillEllipse (circ (ctr.x, ctr.y, jogLedR + 1.5f));
+        if (touched) { lg.setColour (col.withAlpha (0.75f)); lg.drawEllipse (circ (ctr.x, ctr.y, jogLedR), 3.0f); }
+        // black platter with a soft sheen
+        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xff202024), ctr.x - 90, ctr.y - 130, juce::Colour (0xff050506), ctr.x + 90, ctr.y + 130, false));
+        lg.fillEllipse (circ (ctr.x, ctr.y, jogLedR - 2.0f));
+        lg.setColour (juce::Colours::white.withAlpha (0.025f));
+        for (int k = 0; k < 6; ++k) lg.drawEllipse (circ (ctr.x, ctr.y, jogDispR + 22 + k * 11.0f), 0.7f);
+        // the screen's bezel, at screen scale: DECK, deck numbers, SYNC / BEAT SYNC / MASTER
+        lg.addTransform (juce::AffineTransform::scale (dispK, dispK, ctr.x, ctr.y));
+        lg.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a6a72), ctr.x, ctr.y - R - 16, juce::Colour (0xff1a1a1d), ctr.x, ctr.y + R + 16, false));
+        lg.fillEllipse (disp.expanded (16));
+        lg.setColour (juce::Colour (0xff0b0b0d));
         lg.fillEllipse (disp.expanded (14));
         lg.setColour (juce::Colours::black);
         lg.fillEllipse (disp);
         const int other = di < 2 ? di + 2 : di - 2;
-        txtC (lg, ctr.x, ctr.y - R - 7, "DECK", 6.5f, cPrint);
+        txtC (lg, ctr.x, ctr.y - R - 7, "DECK", 7.0f, cPrint);
         const auto pl = ctr.getPointOnCircumference (R + 7, -0.5f), pr = ctr.getPointOnCircumference (R + 7, 0.5f);
-        txtC (lg, pl.x, pl.y, juce::String (other + 1), 8.5f, cPrintDim);
-        txtC (lg, pr.x, pr.y, juce::String (di + 1), 9.5f, col);
-        auto arcText = [&] (const juce::String& s, float angle, juce::Colour tc)
+        txtC (lg, pl.x, pl.y, juce::String (other + 1), 9.0f, cPrintDim);
+        txtC (lg, pr.x, pr.y, juce::String (di + 1), 10.0f, col);
+        auto arcLabel = [&] (const juce::String& s, float angle, juce::Colour tc)
         {
             const auto p = ctr.getPointOnCircumference (R + 7, angle);
             lg.saveState();
             lg.addTransform (juce::AffineTransform::rotation (angle - juce::MathConstants<float>::pi, p.x, p.y));
-            txtC (lg, p.x, p.y, s, 6.0f, tc);
+            txtC (lg, p.x, p.y, s, 6.5f, tc);
             lg.restoreState();
         };
-        arcText ("SYNC", juce::MathConstants<float>::pi * 1.22f, d.sync.load() ? cBlue.brighter (0.3f) : cPrintDim);
-        arcText ("BEAT SYNC", juce::MathConstants<float>::pi, cPrint);
-        arcText ("MASTER", juce::MathConstants<float>::pi * 0.78f, d.syncMaster.load() ? cOrange : cPrintDim);
+        arcLabel ("SYNC", juce::MathConstants<float>::pi * 1.22f, d.sync.load() ? cBlue.brighter (0.3f) : cPrintDim);
+        arcLabel ("BEAT SYNC", juce::MathConstants<float>::pi, cPrint);
+        arcLabel ("MASTER", juce::MathConstants<float>::pi * 0.78f, d.syncMaster.load() ? cOrange : cPrintDim);
     }
     g.drawImage (layer, layerArea);
 
-    // platter marker (turns with the music, 33 1/3 rpm)
-    {
-        const auto m = ctr.getPointOnCircumference (jogLedR - 14, rot);
-        g.setColour (col.withAlpha (0.9f));
-        g.fillEllipse (circ (m.x, m.y, 3.0f));
-    }
+    juce::Graphics::ScopedSaveState screenScale (g);
+    g.addTransform (juce::AffineTransform::scale (dispK, dispK, ctr.x, ctr.y));
 
     if (t == nullptr)
     {
@@ -1528,7 +1670,7 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
     {
         const double rate = juce::jmax (0.05, d.rate.load());
         const double span = 7.0 * rate;                            // seconds across the strip
-        const float ps = scale * juce::jmax (1.0f, staticScale);
+        const float ps = scale * juce::jmax (1.0f, staticScale) * dispK;
         const int w = juce::jmax (8, (int) (strip.getWidth() * ps)), h = juce::jmax (8, (int) (strip.getHeight() * ps));
         auto& img = stripImg[(size_t) di];
         if (img.getWidth() != w || img.getHeight() != h) img = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
@@ -1677,15 +1819,19 @@ void ControllerSkin::drawMeters (juce::Graphics& g)
         }
     };
     for (int s = 0; s < 4; ++s)
-        column (mixX + stripX[s] - 38, 130, 5, 168, engine.channels[(size_t) stripChannel[s]].peak.load());
-    column (mixX + 449, 138, 10, 136, engine.masterPeakL.load());
-    column (mixX + 471, 138, 10, 136, engine.masterPeakR.load());
-    if (engine.micMode.load() != 0) column (mixX + 74, 80, 4, 160, engine.micPeak.load());
+    {
+        const auto m = meterRect (s);
+        column (m.getX(), m.getY(), m.getWidth(), m.getHeight(), engine.channels[(size_t) stripChannel[s]].peak.load());
+    }
+    const auto l = meterRect (4), r = meterRect (5), mic = meterRect (6);
+    column (l.getX(), l.getY(), l.getWidth(), l.getHeight(), engine.masterPeakL.load());
+    column (r.getX(), r.getY(), r.getWidth(), r.getHeight(), engine.masterPeakR.load());
+    if (engine.micMode.load() != 0) column (mic.getX(), mic.getY(), mic.getWidth(), mic.getHeight(), engine.micPeak.load());
 }
 
 void ControllerSkin::drawBeatFxDisplay (juce::Graphics& g)
 {
-    const juce::Rectangle<float> r (mixX + 430, 425, 70, 42);
+    const auto r = beatFxRect();
     g.setColour (juce::Colour (0xff050a14));
     g.fillRoundedRectangle (r, 3);
     g.setColour (juce::Colour (0xff2a3550));
