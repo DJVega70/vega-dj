@@ -987,15 +987,15 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
     for (int side = 0; side < 2; ++side)
     {
         const auto plate = deckPlate (side);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff313134), plate.getX(), plate.getY(), juce::Colour (0xff1c1c1f), plate.getRight(), plate.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1f1f22), plate.getX(), plate.getY(), juce::Colour (0xff121214), plate.getRight(), plate.getBottom(), false));
         g.fillRoundedRectangle (plate, 9);
         juce::Random rnd (17 + side);
         for (float y = plate.getY() + 1; y < plate.getBottom() - 1; y += 1.5f)
         {
-            g.setColour (juce::Colours::white.withAlpha (0.012f + rnd.nextFloat() * 0.022f));
+            g.setColour (juce::Colours::white.withAlpha (0.006f + rnd.nextFloat() * 0.010f));
             g.drawHorizontalLine ((int) y, plate.getX() + 3, plate.getRight() - 3);
         }
-        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
         g.drawRoundedRectangle (plate.reduced (0.5f), 9, 1.0f);
     }
 
@@ -1046,7 +1046,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         const auto jc = jogCentre (side);
         g.setColour (juce::Colours::black.withAlpha (0.55f));
         g.fillEllipse (circ (jc.x, jc.y + 4, jogR + 3));
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a3f), jc.x - jogR, jc.y - jogR, juce::Colour (0xff141416), jc.x + jogR, jc.y + jogR, false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff232327), jc.x - jogR, jc.y - jogR, juce::Colour (0xff0c0c0e), jc.x + jogR, jc.y + jogR, false));
         g.fillEllipse (circ (jc.x, jc.y, jogR));
         const float bumpR = (jogR + jogLedR) * 0.5f + 2;
         for (int k = 0; k < 36; ++k)
@@ -1056,21 +1056,20 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
             juce::Path bump;
             bump.addRoundedRectangle (-10.5f, -15.0f, 21.0f, 30.0f, 9.5f);
             bump.applyTransform (juce::AffineTransform::rotation (a).translated (p.x, p.y));
-            g.setColour (juce::Colours::black.withAlpha (0.45f));
-            g.fillPath (bump, juce::AffineTransform::translation (0.8f, 1.8f));
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4e4e55), p.x - 9, p.y - 12, juce::Colour (0xff1e1e22), p.x + 9, p.y + 12, false));
+            g.setColour (juce::Colours::black.withAlpha (0.25f));
+            g.fillPath (bump, juce::AffineTransform::translation (0.4f, 1.0f));
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff36363b), p.x - 9, p.y - 12, juce::Colour (0xff1a1a1d), p.x + 9, p.y + 12, false));
             g.fillPath (bump);
+            g.setColour (juce::Colours::white.withAlpha (0.04f));
+            g.strokePath (bump, juce::PathStrokeType (0.6f));
         }
-        g.setColour (juce::Colour (0xff060607));
-        for (int k = 0; k < 90; ++k)
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        for (int k = 0; k < 72; ++k)
         {
-            const float a = k * juce::MathConstants<float>::twoPi / 90.0f;
-            const auto p = jc.getPointOnCircumference (jogR - 5.5f, a);
-            g.fillEllipse (circ (p.x, p.y, 1.3f));
-            const auto q = jc.getPointOnCircumference (jogLedR + 6.0f, a + 0.035f);
-            g.fillEllipse (circ (q.x, q.y, 1.1f));
+            const auto p = jc.getPointOnCircumference (jogR - 5.5f, k * juce::MathConstants<float>::twoPi / 72.0f);
+            g.fillEllipse (circ (p.x, p.y, 0.9f));
         }
-        g.setColour (juce::Colour (0xff4c4c52));
+        g.setColour (juce::Colour (0xff36363c));
         g.drawEllipse (circ (jc.x, jc.y, jogR - 0.6f), 1.2f);
 
         // printed around the jog: GRID ADJUST / SLIDE (SHIFT + top / ring), - REV and + FWD
@@ -1106,9 +1105,9 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         T (763, 268, "JOG ADJUST", 7.5f, cPrint);
         T (743, 340, "LIGHT", 5.5f, cPrintDim); T (785, 340, "HEAVY", 5.5f, cPrintDim);
         T (113, 674, "SHIFT", 7, cPrint);
-        T (128, 724, "CUE / LOOP", 6.5f, cPrint);
+        T (118, 724, "CUE / LOOP", 6.5f, cPrint);
         {
-            const juce::Rectangle<float> del (DX (side, 168), DY (724) - 4.5f, 16, 9);
+            const juce::Rectangle<float> del (DX (side, 150), DY (724) - 4.5f, 16, 9);
             g.setColour (cPrintDim); g.fillRoundedRectangle (del, 1.5f);
             txt (g, del.getX(), del.getY(), del.getWidth(), del.getHeight(), "DEL", 5.5f, juce::Colours::black);
         }
