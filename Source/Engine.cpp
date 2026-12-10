@@ -15,7 +15,13 @@ void Engine::NullDriver::run()
     juce::AudioBuffer<float> out (2, 512);
     while (! threadShouldExit())
     {
-        if (engine.realDeviceRunning.load()) { prepared = false; wait (100); continue; }
+        {
+        // one block at a time under the hand-over lock: a real device starting (e.g. a new buffer size) waits for
+        // this block to finish instead of re-preparing the engine underneath it (that froze / crashed the app)
+        const std::lock_guard<std::mutex> handover (engine.nullLock);
+        if (engine.realDeviceRunning.load()) { prepared = false; }
+        else
+        {
         if (! prepared)
         {
             engine.sampleRate = 48000.0;
@@ -30,7 +36,9 @@ void Engine::NullDriver::run()
             prepared = true;
         }
         engine.processChunk (512);
-        wait (10);
+        }
+        }
+        wait (engine.realDeviceRunning.load() ? 100 : 10);
     }
 }
 
@@ -122,7 +130,7 @@ void Engine::shutdown()
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
 {
     realDeviceRunning.store (true);
-    juce::Thread::sleep (30);   // let the null driver finish its block
+    const std::lock_guard<std::mutex> handover (nullLock);   // the stand-in driver has finished its block and stays off
     const double devRate = dev->getCurrentSampleRate();
     int f = 0;
     while (devRate / (double) (1 << f) > 50000.0 && f < 4) ++f;

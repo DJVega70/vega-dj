@@ -1,4 +1,5 @@
 #pragma once
+#include <mutex>
 #include "Deck.h"
 #include "Looper.h"
 #include "LinkSync.h"
@@ -169,6 +170,7 @@ private:
     };
     NullDriver nullDriver { *this };
     std::atomic<bool> realDeviceRunning { false };
+    std::mutex nullLock;                              // hand-over between the stand-in driver and a real device
 
     juce::TimeSliceThread writerThread { "Vega DJ recorder" };
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
