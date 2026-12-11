@@ -285,10 +285,10 @@ void ControllerSkin::buildDeck (int side)
     // ---- PAD MODE (SHIFT: the second row of modes), PAGE (SHIFT: SAMPLER BANK)
     {
         struct M { const char* name; int mode, shiftMode; float x; };
-        for (auto m : { M { "HOT CUE", Ddj1000::hotCue, Ddj1000::keyboard, 293 }, M { "PAD FX1", Ddj1000::padFx1, Ddj1000::padFx2, 356 },
-                        M { "BEAT JUMP", Ddj1000::beatJump, Ddj1000::beatLoop, 430 }, M { "SAMPLER", Ddj1000::samplerMode, Ddj1000::keyShiftMode, 505 } })
+        for (auto m : { M { "HOT CUE", Ddj1000::hotCue, Ddj1000::keyboard, 290 }, M { "PAD FX1", Ddj1000::padFx1, Ddj1000::padFx2, 360 },
+                        M { "BEAT JUMP", Ddj1000::beatJump, Ddj1000::beatLoop, 430 }, M { "SAMPLER", Ddj1000::samplerMode, Ddj1000::keyShiftMode, 500 } })
         {
-            auto& b = add (Kind::button, R (m.x, 883, 62, 22), m.name, cPurple, side);
+            auto& b = add (Kind::button, R (m.x, 883, 64, 24), m.name, cPurple, side);
             const int mode = m.mode, sm = m.shiftMode;
             b.lit = [this, side, mode, sm] { const int p = ctl.padMode[(size_t) deckOf (side)].load(); return p == mode || p == sm; };
             b.text = [this, side, sm, m]
@@ -878,7 +878,7 @@ void ControllerSkin::frame()
         else if (timeChanged || frameCount % 15 == 0)
         {
             jogSig[(size_t) side] = h;
-            repaint (screenRect (circ (jc.x, jc.y, jogDispR + 2), 1));   // moving: only the screen needs drawing
+            repaint (screenRect (circ (jc.x, jc.y, jogLedR + 4), 2));   // whole platter: a screen-only square left a visible seam on some GPUs
         }
     }
 
@@ -1116,16 +1116,16 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         T (773, 722, "MASTER", 6, cPrintDim);
         T (160, 996, "PLAY/PAUSE", 7, cPrint);
 
-        T (400, 862, "PAD MODE", 7.5f, cPrint);
-        line (262, 360, 862); line (440, 536, 862);
+        T (395, 862, "PAD MODE", 7.5f, cPrint);
+        line (258, 355, 862); line (435, 532, 862);
         T (590, 862, "PAGE", 7.5f, cPrint);
         line (552, 568, 862); line (612, 628, 862);
         {
             const char* sub[] { "KEYBOARD", "PAD FX 2", "BEAT LOOP", "KEY SHIFT" };
-            const float xs[] { 293, 356, 430, 505 };
+            const float xs[] { 290, 360, 430, 500 };
             for (int k = 0; k < 4; ++k)
             {
-                const juce::Rectangle<float> r (DX (side, xs[k]) - 22, DY (906) - 4.5f, 44, 9);
+                const juce::Rectangle<float> r (DX (side, xs[k]) - 64 * K * 0.5f, DY (907) - 4.5f, 64 * K, 9);
                 g.setColour (juce::Colour (0xff4a4a50)); g.fillRoundedRectangle (r, 1.5f);
                 txt (g, r.getX(), r.getY(), r.getWidth(), r.getHeight(), sub[k], 5.5f, juce::Colours::white);
             }
@@ -1759,10 +1759,8 @@ void ControllerSkin::drawJog (juce::Graphics& g, const Ctl& c)
 
     // platter needle (turns like the record) - drawn faintly so the screen stays readable
     {
-        const auto tip = ctr.getPointOnCircumference (R - 6, rot);
-        g.setColour (juce::Colours::white.withAlpha (0.55f));
-        g.drawLine (juce::Line<float> (ctr, tip), 2.5f);
-        g.fillEllipse (circ (ctr.x, ctr.y, 3.0f));
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.drawLine (juce::Line<float> (ctr.getPointOnCircumference (R - 15, rot), ctr.getPointOnCircumference (R - 3, rot)), 3.0f);
     }
 
     // time remaining + title
