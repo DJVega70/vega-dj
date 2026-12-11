@@ -9,7 +9,7 @@
 struct TrackInfo
 {
     juce::File file;
-    juce::String title, artist;
+    juce::String title, artist, album, year;
     double bpm = 0.0, duration = 0.0;
     int key = -1;
     int colour = 0;      // 0 none, 1..8 (track colour tag)
@@ -47,6 +47,7 @@ public:
     ~ArtworkCache() override;
     juce::Image get (const juce::File&, int size);
     static juce::Image load (const juce::File&);
+    void forget (const juce::File&);                 // its cover changed: load it again next time
     std::function<void()> onLoaded;
 private:
     void run() override;
@@ -125,7 +126,17 @@ public:
     ArtworkCache artwork;
 
     static bool isAudioFile (const juce::File&);
-    static void readTags (const juce::File&, juce::String& title, juce::String& artist);
+    static void readTags (const juce::File&, juce::String& title, juce::String& artist, juce::String* album = nullptr);
+
+    /** Corrected artist / title / album / year (TOOLS > Fix artist, album and cover). Kept in Vega's library -
+        the music files themselves are not changed. Thread-safe. */
+    struct Meta { juce::String title, artist, album, year, mbid; bool checked = false; };
+    void setMeta (const juce::File&, const Meta&);
+    Meta metaFor (const juce::File&) const;
+    void applyMeta (const juce::File&, juce::String& title, juce::String& artist) const;
+    /** Where a looked-up cover for this file is kept (shown instead of the file's own artwork). */
+    static juce::File coverFileFor (const juce::File&);
+    static juce::File dataDir();
 
     /** Analyse every track that has no BPM yet, in the background. */
     void analyseAll (juce::AudioFormatManager&);
@@ -136,6 +147,8 @@ public:
     juce::File appDataDir() const;
 
 private:
+    TrackInfo infoFromFile (const juce::File&) const;
+    std::map<juce::String, Meta> meta;               // under cacheLock
     juce::String keyFor (const juce::File&) const;
     void scanThreadBody();
 

@@ -12,6 +12,7 @@
 #include "../Source/Quality.h"
 #include "../Source/MixMarkers.h"
 #include "../Source/CueOut.h"
+#include "../Source/MetaLookup.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -1284,6 +1285,32 @@ int main (int argc, char** argv)
         float pk = 0; for (int b = 0; b < 40; ++b) { for (int i = 0; i < 512; ++i) l[(size_t) i] = r[(size_t) i] = (float) std::sin ((b * 512 + i) * 0.05); eq.process (l.data(), r.data(), 512, 0, 0, 0); }
         for (auto x : l) pk = juce::jmax (pk, std::abs (x));
         check (pk < 0.01f, "EQ full kill");
+    }
+
+    std::cout << "MusicBrainz matching" << std::endl;
+    {
+        check (metalookup::cleanTitle ("01 - Strobe (Original Mix)") == "Strobe", "clean title: track number + (Original Mix) go");
+        check (metalookup::cleanTitle ("Losing It [Free Download]") == "Losing It", "clean title: [Free Download] goes");
+        check (metalookup::cleanTitle ("Cola (Camelphat Remix)") == "Cola (Camelphat Remix)", "clean title: remix stays");
+        check (metalookup::cleanTitle ("Turn Me On feat. Nicki Minaj") == "Turn Me On", "clean title: feat. goes");
+        check (metalookup::similarity ("Fisher", "FISHER") == 1.0, "similarity ignores case");
+        // a trimmed MusicBrainz /ws/2/recording search response
+        const auto json = juce::JSON::parse (R"({"recordings":[
+          {"id":"rec-radio","score":100,"title":"Strobe","length":214000,"first-release-date":"2010-02-22",
+           "artist-credit":[{"name":"deadmau5"}],
+           "releases":[{"id":"rel-comp","title":"Club Hits 2010","status":"Official","date":"2010-06-01","release-group":{"id":"rg-comp","primary-type":"Album","secondary-types":["Compilation"]}}]},
+          {"id":"rec-album","score":96,"title":"Strobe","length":637000,"first-release-date":"2009-09-22",
+           "artist-credit":[{"name":"deadmau5"}],
+           "releases":[{"id":"rel-comp2","title":"Ministry of Sound","status":"Official","date":"2009-11-01","release-group":{"id":"rg-c2","primary-type":"Album","secondary-types":["Compilation"]}},
+                       {"id":"rel-album","title":"For Lack of a Better Name","status":"Official","date":"2009-09-22","release-group":{"id":"rg-album","primary-type":"Album"}}]},
+          {"id":"rec-other","score":80,"title":"Strobe Light","length":300000,"artist-credit":[{"name":"Someone Else"}],"releases":[]}]})");
+        TrackInfo t; t.title = "Strobe (Original Mix)"; t.artist = "Deadmau5"; t.duration = 636.5;
+        auto r = metalookup::pickBest (json, t);
+        check (r.found && r.recordingId == "rec-album", "picks the recording with the right length (10:37 album version)");
+        check (r.album == "For Lack of a Better Name" && r.year == "2009", "album = the artist's own album, not a compilation (" + r.album + ")");
+        check (r.artist == "deadmau5" && r.confidence >= 85, "proper artist spelling, sure match (" + juce::String (r.confidence) + "%)");
+        TrackInfo u; u.title = "Totally Different Song"; u.artist = "Nobody"; u.duration = 200;
+        check (! metalookup::pickBest (json, u).found, "unrelated track: no match");
     }
 
     file.deleteFile();

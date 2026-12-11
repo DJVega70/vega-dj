@@ -52,6 +52,14 @@ Library::Library()
         if (auto* o = v.getDynamicObject())
         {
             if (auto* c = o->getProperty ("cache").getDynamicObject()) cache = c;
+            if (auto* mo = o->getProperty ("meta").getDynamicObject())
+                for (auto& kv : mo->getProperties())
+                {
+                    Meta m;
+                    m.title = kv.value["t"].toString(); m.artist = kv.value["a"].toString(); m.album = kv.value["al"].toString();
+                    m.year = kv.value["y"].toString(); m.mbid = kv.value["mb"].toString(); m.checked = true;
+                    meta[kv.name.toString()] = m;
+                }
             if (auto* arr = o->getProperty ("folders").getArray())
                 for (auto& p : *arr) folders.add (juce::File (p.toString()));
             if (auto* pls = o->getProperty ("playlists").getArray())
@@ -80,11 +88,53 @@ Library::~Library()
     save();
 }
 
-juce::File Library::appDataDir() const
+juce::File Library::appDataDir() const { return dataDir(); }
+
+juce::File Library::dataDir()
 {
     auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Vega Productions").getChildFile ("DJ");
     d.createDirectory();
     return d;
+}
+
+juce::File Library::coverFileFor (const juce::File& f)
+{
+    return dataDir().getChildFile ("Covers").getChildFile (juce::String::toHexString (f.getFullPathName().hashCode64()) + ".img");
+}
+
+void Library::setMeta (const juce::File& f, const Meta& m)
+{
+    {
+        const juce::ScopedLock sl (cacheLock);
+        meta[keyFor (f)] = m;
+    }
+    juce::MessageManager::callAsync ([this, f] { updateTrackInfo (infoFor (f)); });
+}
+
+Library::Meta Library::metaFor (const juce::File& f) const
+{
+    const juce::ScopedLock sl (cacheLock);
+    if (auto it = meta.find (keyFor (f)); it != meta.end()) return it->second;
+    return {};
+}
+
+void Library::applyMeta (const juce::File& f, juce::String& title, juce::String& artist) const
+{
+    const auto m = metaFor (f);
+    if (m.title.isNotEmpty()) title = m.title;
+    if (m.artist.isNotEmpty()) artist = m.artist;
+}
+
+TrackInfo Library::infoFor (const juce::File& f) const
+{
+    auto t = infoFromFile (f);
+    const auto m = metaFor (f);
+    if (m.title.isNotEmpty()) t.title = m.title;
+    if (m.artist.isNotEmpty()) t.artist = m.artist;
+    if (m.album.isNotEmpty()) t.album = m.album;
+    if (m.year.isNotEmpty()) t.year = m.year;
+    if (t.album.isEmpty() && f.hasFileExtension ("mp3")) { juce::String a, b; readTags (f, a, b, &t.album); }
+    return t;
 }
 
 bool Library::isAudioFile (const juce::File& f)
@@ -233,7 +283,7 @@ bool probeMp3Bitrate (const juce::File& f, int& kbps, bool& vbr, double* seconds
     return false;
 }
 
-TrackInfo Library::infoFor (const juce::File& f) const
+TrackInfo Library::infoFromFile (const juce::File& f) const
 {
     TrackInfo t;
     t.file = f;
@@ -310,9 +360,10 @@ TrackInfo Library::infoFor (const juce::File& f) const
     return t;
 }
 
-void Library::readTags (const juce::File& f, juce::String& title, juce::String& artist)
+void Library::readTags (const juce::File& f, juce::String& title, juce::String& artist, juce::String* album)
 {
     title = {}; artist = {};
+    if (album != nullptr) *album = {};
     if (f.hasFileExtension ("mp3"))
     {
         juce::FileInputStream in (f);
@@ -334,6 +385,7 @@ void Library::readTags (const juce::File& f, juce::String& title, juce::String& 
                 const juce::String sid (id);
                 if (sid == "TIT2") title = decodeId3Text (tag + p + 10, fs);
                 else if (sid == "TPE1") artist = decodeId3Text (tag + p + 10, fs);
+                else if (sid == "TALB" && album != nullptr) *album = decodeId3Text (tag + p + 10, fs);
                 p += 10 + fs;
             }
         }
@@ -429,6 +481,18 @@ void Library::save()
     {
         const juce::ScopedLock sl (cacheLock);
         root->setProperty ("cache", juce::var (cache.get()));
+        auto* mo = new juce::DynamicObject();
+        for (auto& [k, m] : meta)
+        {
+            auto* e = new juce::DynamicObject();
+            if (m.title.isNotEmpty()) e->setProperty ("t", m.title);
+            if (m.artist.isNotEmpty()) e->setProperty ("a", m.artist);
+            if (m.album.isNotEmpty()) e->setProperty ("al", m.album);
+            if (m.year.isNotEmpty()) e->setProperty ("y", m.year);
+            if (m.mbid.isNotEmpty()) e->setProperty ("mb", m.mbid);
+            mo->setProperty (k, juce::var (e));
+        }
+        root->setProperty ("meta", juce::var (mo));
         appDataDir().getChildFile ("library.json").replaceWithText (juce::JSON::toString (juce::var (root), true));
     }
 }
@@ -609,8 +673,17 @@ namespace
     }
 }
 
+void ArtworkCache::forget (const juce::File& f)
+{
+    const auto prefix = f.getFullPathName() + "|";
+    for (auto it = cache.begin(); it != cache.end();)
+        it = it->first.startsWith (prefix) ? cache.erase (it) : std::next (it);
+}
+
 juce::Image ArtworkCache::load (const juce::File& f)
 {
+    if (const auto cover = Library::coverFileFor (f); cover.existsAsFile())   // looked up (TOOLS > Fix artist, album and cover)
+        if (auto img = juce::ImageFileFormat::loadFrom (cover); img.isValid()) return img;
     if (f.hasFileExtension ("mp3"))
     {
         juce::FileInputStream in (f);

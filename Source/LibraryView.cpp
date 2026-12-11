@@ -158,7 +158,7 @@ void SamplerView::itemDropped (const SourceDetails& s)
 // =====================================================================  LibraryView
 namespace
 {
-    enum LCols { colArt = 1, colTitle, colArtist, colBpm, colKey, colEnergy, colRating, colTime, colMatch, colType };
+    enum LCols { colArt = 1, colTitle, colArtist, colBpm, colKey, colEnergy, colRating, colTime, colMatch, colType, colAlbum };
 }
 
 LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
@@ -167,6 +167,7 @@ LibraryView::LibraryView (Library& l, Engine& e) : library (l), engine (e)
     h.addColumn ("", colArt, 24, 24, 24, juce::TableHeaderComponent::notResizableOrSortable);
     h.addColumn ("TITLE", colTitle, 320, 80, 2000, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("ARTIST", colArtist, 220, 60, 1000, juce::TableHeaderComponent::defaultFlags);
+    h.addColumn ("ALBUM", colAlbum, 180, 60, 1000, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("BPM", colBpm, 64, 44, 100, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("KEY", colKey, 52, 40, 100, juce::TableHeaderComponent::defaultFlags);
     h.addColumn ("ENERGY", colEnergy, 62, 44, 100, juce::TableHeaderComponent::defaultFlags);
@@ -252,6 +253,7 @@ void LibraryView::buildSources()
     sourceItems.push_back ({ SourceType::missing, 0, "Missing files" });
     sourceItems.push_back ({ SourceType::importMusic, 0, "+ Import music (high quality only)" });
     sourceItems.push_back ({ SourceType::removeDups, 0, "+ Remove duplicate files" });
+    sourceItems.push_back ({ SourceType::fixMeta, 0, "+ Fix artist, album + cover" });
     sourceItems.push_back ({ SourceType::cueSheet, 0, "+ Make CD cue sheet from a WAV" });
     sourceItems.push_back ({ SourceType::importRb, 0, "+ Import rekordbox library" });
     sourceItems.push_back ({ SourceType::exportUsb, 0, "+ Export to USB for CDJs" });
@@ -344,6 +346,7 @@ void LibraryView::rebuild()
             {
                 case colTitle: c = a.title.compareNatural (b.title); break;
                 case colArtist: c = a.artist.compareNatural (b.artist); break;
+                case colAlbum: c = a.album.compareNatural (b.album); break;
                 case colBpm: c = cmp (a.bpm, b.bpm); break;
                 case colKey: c = analysis::camelot (a.key).compareNatural (analysis::camelot (b.key)); break;
                 case colEnergy: c = cmp (a.energy, b.energy); break;
@@ -453,6 +456,7 @@ void LibraryView::paintCell (juce::Graphics& g, int row, int col, int w, int h, 
     {
         case colTitle: s = t.title; break;
         case colArtist: s = t.artist; break;
+        case colAlbum: s = t.album.isNotEmpty() && t.year.isNotEmpty() ? t.album + "  (" + t.year + ")" : t.album; break;
         case colBpm: s = t.bpm > 0 ? juce::String (t.bpm, t.bpm == std::round (t.bpm) ? 0 : 2) : "-"; break;
         case colKey:
         {
@@ -523,11 +527,13 @@ void LibraryView::showTrackMenu (int row)
     for (int s = 0; s < 16; ++s) smp.addItem (100 + s, "Slot " + juce::String (s + 1));
     m.addSubMenu ("Load into sampler", smp);
     m.addItem (70, "Prepare stems");
+    m.addItem (75, files.size() == 1 ? "Fix artist, album + cover (MusicBrainz)" : "Fix artist, album + cover for " + juce::String (files.size()) + " tracks (MusicBrainz)");
     if (current.type == SourceType::missing) m.addItem (80, "Find moved files in a folder...");
     else m.addItem (50, "Show in folder");
     m.showMenuAsync ({}, [this, f, files] (int r)
     {
         if (r == 70) { if (onPrepareStems) onPrepareStems (files); return; }
+        if (r == 75) { if (onFixMeta) onFixMeta (files); return; }
         if (r == 80)
         {
             chooser = std::make_unique<juce::FileChooser> ("Folder to search for the moved files", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
@@ -594,7 +600,7 @@ void LibraryView::paintSource (int row, juce::Graphics& g, int w, int h, bool)
             g.setColour (Theme::textFaint); g.setFont (Theme::ui (9.5f, true));
             g.drawText (s.label, 8, 0, w - 10, h, juce::Justification::bottomLeft);
             return;
-        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb: case SourceType::exportUsb: case SourceType::importMusic: case SourceType::removeDups: case SourceType::cueSheet:
+        case SourceType::newPlaylist: case SourceType::newCrate: case SourceType::addFolder: case SourceType::importRb: case SourceType::exportUsb: case SourceType::importMusic: case SourceType::removeDups: case SourceType::cueSheet: case SourceType::fixMeta:
             g.setColour (Theme::accent); g.setFont (Theme::ui (11.5f));
             g.drawText (s.label, 14, 0, w - 16, h, juce::Justification::centredLeft);
             return;
@@ -660,6 +666,9 @@ void LibraryView::sourceClicked (int row, const juce::MouseEvent& e)
             return;
         case SourceType::removeDups:
             if (onRemoveDuplicates) onRemoveDuplicates();
+            return;
+        case SourceType::fixMeta:
+            if (onFixMeta) onFixMeta ({});
             return;
         case SourceType::cueSheet:
             if (onCueSheet) onCueSheet();

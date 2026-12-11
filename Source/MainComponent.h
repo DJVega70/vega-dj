@@ -9,6 +9,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "LibraryTools.h"
 #include "ControllerSkin.h"
+#include "MetaLookup.h"
 #include "MixMarkers.h"
 
 class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ChangeListener
@@ -36,6 +37,9 @@ private:
     void showImportPlan (std::shared_ptr<tools::ImportPlan>);
     void runImportPlan (std::shared_ptr<tools::ImportPlan>);
     void openRemoveDuplicates();
+    void openFixMeta (juce::Array<juce::File>);
+    void showFixMeta (std::shared_ptr<std::vector<metalookup::Result>>);
+    void applyFixMeta (std::vector<metalookup::Result> chosen, std::vector<metalookup::Result> notFound, bool replaceArt);
     void runRemoveDuplicates (std::shared_ptr<std::vector<tools::DupGroup>>);
     void scanPlugins (std::function<void()> then, bool retrySkipped = false);
     void openPluginEditor (int unit);

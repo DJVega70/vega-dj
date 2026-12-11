@@ -344,6 +344,7 @@ MainComponent::MainComponent()
     libraryView.onExportUsb = [this] (int playlist) { exportUsb (playlist); };
     libraryView.onImportMusic = [this] { openImportMusic(); };
     libraryView.onRemoveDuplicates = [this] { openRemoveDuplicates(); };
+    libraryView.onFixMeta = [this] (const juce::Array<juce::File>& f) { openFixMeta (f); };
     libraryView.onCueSheet = [this] { openCueSheetTool(); };
     library.artwork.onLoaded = [this] { libraryView.repaintRows(); skin.repaint(); for (auto& d : deckViews) if (d != nullptr && d->isVisible()) d->repaint(); };
     miniMixer.stemsReady = [this] (int d) { auto t = engine.decks[(size_t) d]->track(); return t != nullptr && t->stems.load() != nullptr; };
@@ -776,6 +777,7 @@ void MainComponent::loadToDeck (int d, const juce::File& f, bool fromController)
         if (t != nullptr)
         {
             Library::readTags (f, t->title, t->artist);
+            library.applyMeta (f, t->title, t->artist);
             if (! library.applyCache (*t))
             {
                 analysis::detectBeats (*t);

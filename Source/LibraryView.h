@@ -55,7 +55,8 @@ public:
     std::function<SuggestRef()> suggestRef;  // what is playing now (for SUGGESTED)
     std::function<void (const juce::Array<juce::File>&)> onPrepareStems;
     std::function<void (int playlist)> onExportUsb;
-    std::function<void()> onImportMusic, onRemoveDuplicates, onCueSheet;     // -1: choose in the dialog
+    std::function<void()> onImportMusic, onRemoveDuplicates, onCueSheet;
+    std::function<void (const juce::Array<juce::File>&)> onFixMeta;   // empty: tracks not looked up yet     // -1: choose in the dialog
     void rebuild();
     void repaintRows() { table.repaint(); }
     void showSuggestions() { selectSource ({ SourceType::suggested, 0 }); }
@@ -70,7 +71,7 @@ public:
     void fileDragExit (const juce::StringArray&) override { dropRow = -1; sources.repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    enum class SourceType { all, history, suggested, header, playlist, newPlaylist, newCrate, folder, addFolder, duplicates, missing, importRb, exportUsb, importMusic, removeDups, cueSheet };
+    enum class SourceType { all, history, suggested, header, playlist, newPlaylist, newCrate, folder, addFolder, duplicates, missing, importRb, exportUsb, importMusic, removeDups, cueSheet, fixMeta };
     struct Source { SourceType type; int index; juce::String label; };
 
 private:
