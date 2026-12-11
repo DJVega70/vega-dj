@@ -71,6 +71,9 @@ namespace
         }
     }
 
+    void castShadow (juce::Graphics&, juce::Rectangle<float>, bool ellipse, float corner, float depth);
+    void recess (juce::Graphics&, juce::Rectangle<float>, float corner);
+
     juce::String mmss (double s)
     {
         s = juce::jmax (0.0, s);
@@ -987,6 +990,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
     for (int side = 0; side < 2; ++side)
     {
         const auto plate = deckPlate (side);
+        castShadow (g, plate, false, 9, 6.0f);
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1f1f22), plate.getX(), plate.getY(), juce::Colour (0xff121214), plate.getRight(), plate.getBottom(), false));
         g.fillRoundedRectangle (plate, 9);
         juce::Random rnd (17 + side);
@@ -995,14 +999,17 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
             g.setColour (juce::Colours::white.withAlpha (0.006f + rnd.nextFloat() * 0.010f));
             g.drawHorizontalLine ((int) y, plate.getX() + 3, plate.getRight() - 3);
         }
-        g.setColour (juce::Colours::white.withAlpha (0.07f));
-        g.drawRoundedRectangle (plate.reduced (0.5f), 9, 1.0f);
+        // bevelled edge: light along the top / left, shade along the bottom / right
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.drawRoundedRectangle (plate.reduced (0.5f), 9, 1.2f);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.16f), plate.getX(), plate.getY(), juce::Colours::transparentWhite, plate.getX() + 140, plate.getY() + 260, false));
+        g.drawRoundedRectangle (plate.reduced (1.5f), 8, 1.0f);
     }
 
     // mixer: gloss black between two silver rails
     {
         juce::Rectangle<float> mx (mixX, 0, mixW, designH);
-        g.setColour (juce::Colour (0xff0a0a0b));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff121214), 0, 0, juce::Colour (0xff060607), 0, designH, false));
         g.fillRect (mx.reduced (0, 2));
         juce::Path sheen;
         sheen.startNewSubPath (mixX + 300, 2); sheen.lineTo (mixX + mixW, 2); sheen.lineTo (mixX + mixW, 260); sheen.lineTo (mixX + 260, designH - 2); sheen.lineTo (mixX + 200, designH - 2);
@@ -1044,8 +1051,12 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
 
         // jog: rubber ring with raised bumps and two rows of grip dots
         const auto jc = jogCentre (side);
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillEllipse (circ (jc.x, jc.y + 4, jogR + 3));
+        // the jog sits proud of the panel: wide soft shadow, then a dark well around its base
+        for (int k = 6; k >= 1; --k)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.07f + (6 - k) * 0.035f));
+            g.fillEllipse (circ (jc.x + 1.5f, jc.y + 3.0f + k * 1.4f, jogR + k * 2.2f));
+        }
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff232327), jc.x - jogR, jc.y - jogR, juce::Colour (0xff0c0c0e), jc.x + jogR, jc.y + jogR, false));
         g.fillEllipse (circ (jc.x, jc.y, jogR));
         const float bumpR = (jogR + jogLedR) * 0.5f + 2;
@@ -1056,11 +1067,11 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
             juce::Path bump;
             bump.addRoundedRectangle (-10.5f, -15.0f, 21.0f, 30.0f, 9.5f);
             bump.applyTransform (juce::AffineTransform::rotation (a).translated (p.x, p.y));
-            g.setColour (juce::Colours::black.withAlpha (0.25f));
-            g.fillPath (bump, juce::AffineTransform::translation (0.4f, 1.0f));
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillPath (bump, juce::AffineTransform::translation (0.6f, 1.8f));
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff36363b), p.x - 9, p.y - 12, juce::Colour (0xff1a1a1d), p.x + 9, p.y + 12, false));
             g.fillPath (bump);
-            g.setColour (juce::Colours::white.withAlpha (0.04f));
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
             g.strokePath (bump, juce::PathStrokeType (0.6f));
         }
         g.setColour (juce::Colours::black.withAlpha (0.55f));
@@ -1069,8 +1080,18 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
             const auto p = jc.getPointOnCircumference (jogR - 5.5f, k * juce::MathConstants<float>::twoPi / 72.0f);
             g.fillEllipse (circ (p.x, p.y, 0.9f));
         }
-        g.setColour (juce::Colour (0xff36363c));
-        g.drawEllipse (circ (jc.x, jc.y, jogR - 0.6f), 1.2f);
+        {
+            // rim bevel: highlight top-left, shade bottom-right
+            const float pi = juce::MathConstants<float>::pi;
+            juce::Path hi, lo;
+            hi.addCentredArc (jc.x, jc.y, jogR - 0.8f, jogR - 0.8f, 0, -pi * 0.75f, pi * 0.15f, true);
+            lo.addCentredArc (jc.x, jc.y, jogR - 0.8f, jogR - 0.8f, 0, pi * 0.25f, pi * 1.15f, true);
+            g.setColour (juce::Colours::white.withAlpha (0.14f)); g.strokePath (hi, juce::PathStrokeType (1.4f));
+            g.setColour (juce::Colours::black.withAlpha (0.6f)); g.strokePath (lo, juce::PathStrokeType (1.6f));
+            // inner edge where the rubber meets the platter: a step down
+            g.setColour (juce::Colours::black.withAlpha (0.7f));
+            g.drawEllipse (circ (jc.x, jc.y + 1.0f, jogLedR + 3.0f), 2.5f);
+        }
 
         // printed around the jog: GRID ADJUST / SLIDE (SHIFT + top / ring), - REV and + FWD
         arcText (g, jc, jogR + 5, -0.80f, "GRID ADJUST / SLIDE", 6.5f, cPrintDim);
@@ -1140,11 +1161,11 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         // tempo: frame, slot, scale
         {
             const juce::Rectangle<float> fr (DX (side, 712), DY (733), 62 * K + 14, DY (1118) - DY (733));
-            g.setColour (juce::Colour (0xff111113)); g.fillRoundedRectangle (fr, 4);
-            g.setColour (juce::Colour (0xff55555c)); g.drawRoundedRectangle (fr.reduced (0.5f), 4, 1.0f);
+            recess (g, fr, 4);
+            g.setColour (juce::Colour (0xff0d0d0f)); g.fillRoundedRectangle (fr.reduced (1.5f), 3);
+            g.setColour (juce::Colour (0xff4a4a50)); g.drawRoundedRectangle (fr.reduced (0.5f), 4, 1.0f);
             const float sx = DX (side, 750);
-            g.setColour (juce::Colour (0xff030304));
-            g.fillRoundedRectangle (sx - 2.5f, DY (770), 5, DY (1075) - DY (770), 2.5f);
+            recess (g, { sx - 2.5f, DY (770), 5, DY (1075) - DY (770) }, 2.5f);
             g.setColour (cPrintDim);
             for (int k = 0; k <= 16; ++k)
             {
@@ -1210,8 +1231,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
             T (px, 717, "PART ISO", 5.5f, cPrintDim);
             // fader slot + scale 10 .. 0
             const float cx = MX (px);
-            g.setColour (juce::Colour (0xff030304));
-            g.fillRoundedRectangle (cx - 2.5f, DY (760), 5, DY (910) - DY (760), 2.5f);
+            recess (g, { cx - 2.5f, DY (760), 5, DY (910) - DY (760) }, 2.5f);
             for (int k = 0; k <= 10; ++k)
             {
                 const float y = DY (752) + 11 + k * ((DY (918) - DY (752) - 22) / 10.0f);
@@ -1222,8 +1242,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
             T (px, 934, "A   THRU   B", 5.5f, cPrintDim);
             // meter well
             const auto m = meterRect (s);
-            g.setColour (juce::Colour (0xff030304));
-            g.fillRect (m.expanded (1.0f));
+            recess (g, m.expanded (1.0f), 1);
         }
         txt (g, MX (930), DY (1009) - 5, MX (1368) - MX (930), 10, "CROSS FADER ASSIGN", 6.5f, cPrint);
         g.setColour (cPrintDim);
@@ -1231,8 +1250,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
 
         // crossfader slot
         T (1028, 1095, "A", 11, cPrint); T (1312, 1095, "B", 11, cPrint);
-        g.setColour (juce::Colour (0xff030304));
-        g.fillRoundedRectangle (MX (1058), DY (1095) - 2.5f, MX (1282) - MX (1058), 5, 2.5f);
+        recess (g, { MX (1058), DY (1095) - 2.5f, MX (1282) - MX (1058), 5 }, 2.5f);
         g.setColour (cPrintDim);
         for (int k = 0; k <= 10; ++k)
         {
@@ -1247,7 +1265,7 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         T (mstPx, 169, "MASTER LEVEL", 6.5f, cPrint); range (mstPx, 245, inf, "0");
         T (mstPx, 254, "BOOTH MONITOR", 6.5f, cPrint); range (mstPx, 330, inf, "0");
         T (mstPx, 368, "MASTER CUE", 6.5f, cPrint);
-        for (int k = 4; k < 6; ++k) { const auto m = meterRect (k); g.setColour (juce::Colour (0xff030304)); g.fillRect (m.expanded (1.0f)); }
+        for (int k = 4; k < 6; ++k) recess (g, meterRect (k).expanded (1.0f), 1);
         T (mstPx, 658, "BEAT FX", 8, cPrint);
         T (mstPx, 718, "BEAT", 6, cPrintDim);
         T (mstPx, 734, "FX SELECT", 6.5f, cPrint);
@@ -1255,13 +1273,35 @@ void ControllerSkin::drawStatic (juce::Graphics& g)
         T (mstPx, 938, "LEVEL/DEPTH", 6.5f, cPrint);
         T (mstPx, 1117, "ON/OFF", 6.5f, cPrint);
         T (mstPx, 1132, "SHIFT: RELEASE FX", 5.5f, cPrintDim);
-        { const auto m = meterRect (6); g.setColour (juce::Colour (0xff030304)); g.fillRect (m.expanded (1.0f)); }
+        recess (g, meterRect (6).expanded (1.0f), 1);
     }
 }
 
 // =====================================================================  controls
 namespace
 {
+    /** Soft shadow cast down onto the panel (light from above, a little to the left). */
+    void castShadow (juce::Graphics& g, juce::Rectangle<float> r, bool ellipse, float corner, float depth)
+    {
+        for (int k = 4; k >= 1; --k)
+        {
+            const auto e = r.expanded ((float) k * 0.9f).translated (depth * 0.15f, depth * (0.35f + 0.16f * (float) k));
+            g.setColour (juce::Colours::black.withAlpha (0.11f + (4 - k) * 0.05f));
+            if (ellipse) g.fillEllipse (e); else g.fillRoundedRectangle (e, corner + (float) k);
+        }
+    }
+
+    /** A recessed slot (fader track, meter well): dark inside, shadow along the top edge, light catch along the bottom. */
+    void recess (juce::Graphics& g, juce::Rectangle<float> r, float corner)
+    {
+        g.setColour (juce::Colour (0xff020203));
+        g.fillRoundedRectangle (r, corner);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.8f), 0, r.getY(), juce::Colours::transparentBlack, 0, r.getY() + juce::jmin (6.0f, r.getHeight() * 0.5f), false));
+        g.fillRoundedRectangle (r, corner);
+        g.setColour (juce::Colours::white.withAlpha (0.09f));
+        g.drawLine (r.getX() + corner, r.getBottom() + 0.5f, r.getRight() - corner, r.getBottom() + 0.5f, 0.8f);
+    }
+
     void drawKnobBody (juce::Graphics& g, juce::Rectangle<float> r, float v, bool bipolar, bool over, juce::Colour pointer, bool scaleDots = true)
     {
         const auto c = r.getCentre();
@@ -1278,8 +1318,7 @@ namespace
                 g.fillEllipse (p.x - d, p.y - d, d * 2, d * 2);
             }
         }
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillEllipse (r.translated (0, 2).expanded (1));
+        castShadow (g, r, true, 0, rad * 0.35f + 2.0f);
         // knurled skirt
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3c3c42), c.x, c.y - rad, juce::Colour (0xff0f0f11), c.x, c.y + rad, false));
         g.fillEllipse (r);
@@ -1295,6 +1334,12 @@ namespace
         g.fillEllipse (cap);
         g.setColour (juce::Colours::white.withAlpha (0.08f));
         g.drawEllipse (cap, 0.8f);
+        // specular highlight (top left) and a darker lower rim
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.16f), c.x - rad * 0.35f, c.y - rad * 0.5f,
+                                                 juce::Colours::transparentWhite, c.x, c.y, true));
+        g.fillEllipse (cap.reduced (rad * 0.05f));
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        { juce::Path rim; rim.addCentredArc (c.x, c.y, rad - 0.5f, rad - 0.5f, 0, juce::MathConstants<float>::pi * 0.6f, juce::MathConstants<float>::pi * 1.4f, true); g.strokePath (rim, juce::PathStrokeType (1.2f)); }
         const float a = a0 + (a1 - a0) * juce::jlimit (0.0f, 1.0f, v);
         g.setColour (pointer);
         g.drawLine (juce::Line<float> (c.getPointOnCircumference (rad * 0.18f, a), c.getPointOnCircumference (rad * 0.92f, a)), juce::jmax (1.6f, rad * 0.12f));
@@ -1321,9 +1366,17 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
         {
             auto r = c.r;
             const juce::String label = c.text ? c.text() : c.label;
+            if (down) r = r.translated (0, 1.0f);
+            else castShadow (g, r, false, 3, 2.5f);
             if (lit) glow (g, r, lc, 3, false);
-            g.setColour (down ? juce::Colour (0xff060607) : juce::Colour (0xff141416));
+            g.setGradientFill (juce::ColourGradient (down ? juce::Colour (0xff0b0b0d) : juce::Colour (0xff26262b), 0, r.getY(),
+                                                     down ? juce::Colour (0xff060607) : juce::Colour (0xff0f0f11), 0, r.getBottom(), false));
             g.fillRoundedRectangle (r, 3);
+            if (! down)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.10f));
+                g.drawLine (r.getX() + 3, r.getY() + 0.8f, r.getRight() - 3, r.getY() + 0.8f, 0.8f);
+            }
             const bool coloured = c.col != Theme::text && c.col != cPrintDim;
             g.setColour (lit ? lc : over ? juce::Colour (0xff7a7a82) : coloured ? c.col.withMultipliedAlpha (0.55f) : juce::Colour (0xff4a4a50));
             g.drawRoundedRectangle (r.reduced (0.5f), 3, lit ? 1.5f : 1.1f);
@@ -1346,8 +1399,7 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             const juce::String label = c.text ? c.text() : c.label;
             const bool ringStyle = rad > 16;      // cue / play / FX ON: lit ring
             if (lit) glow (g, r, lc, 0, true);
-            g.setColour (juce::Colours::black.withAlpha (0.5f));
-            g.fillEllipse (r.translated (0, 2));
+            if (! down) castShadow (g, r, true, 0, rad * 0.2f + 2.0f);
             if (c.solid)                          // LOOP IN / OUT: the whole cap glows
             {
                 g.setGradientFill (juce::ColourGradient (lit ? lc.brighter (0.5f) : lc.darker (0.35f), ctr.x - rad * 0.3f, ctr.y - rad * 0.4f,
@@ -1402,8 +1454,7 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             const juce::Colour pc = lc;
             const bool has = pc.getAlpha() > 0 && pc != juce::Colour();
             const bool bright = down;
-            g.setColour (juce::Colours::black.withAlpha (0.6f));
-            g.fillRoundedRectangle (r.translated (0, 2), 5);
+            castShadow (g, r, false, 5, bright ? 1.5f : 4.0f);
             if (has && bright) glow (g, r, pc, 5, false);
             g.setColour (has ? pc.withMultipliedAlpha (bright ? 1.0f : 0.85f) : juce::Colour (0xff2c2c31));
             g.fillRoundedRectangle (r, 5);
@@ -1411,6 +1462,10 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             g.setGradientFill (juce::ColourGradient (bright && has ? pc.withAlpha (0.55f) : juce::Colour (0xff1d1d21), in.getX(), in.getY(),
                                                      juce::Colour (0xff09090a), in.getRight(), in.getBottom(), false));
             g.fillRoundedRectangle (in, 3.5f);
+            g.setColour (juce::Colours::white.withAlpha (bright ? 0.05f : 0.11f));   // top bevel catches the light
+            g.drawLine (in.getX() + 3, in.getY() + 0.7f, in.getRight() - 3, in.getY() + 0.7f, 1.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.drawLine (in.getX() + 3, in.getBottom() - 0.5f, in.getRight() - 3, in.getBottom() - 0.5f, 1.0f);
             const auto t = c.text ? c.text() : juce::String();
             if (t.isNotEmpty())
                 txt (g, in.getX() + 2, in.getBottom() - 15, in.getWidth() - 4, 13, t, t.length() > 6 ? 6.5f : 8.0f,
@@ -1448,8 +1503,7 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
         {
             const auto ctr = c.r.getCentre();
             const float rad = c.r.getWidth() * 0.5f;
-            g.setColour (juce::Colours::black.withAlpha (0.6f));
-            g.fillEllipse (c.r.translated (0, 3).expanded (2));
+            castShadow (g, c.r, true, 0, 9.0f);
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3a40), ctr.x, ctr.y - rad, juce::Colour (0xff0c0c0e), ctr.x, ctr.y + rad, false));
             g.fillEllipse (c.r);
             g.setColour (juce::Colour (0xff070708));
@@ -1468,10 +1522,11 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             const float capH = 22.0f;
             const float y = c.r.getBottom() - capH * 0.5f - v * (c.r.getHeight() - capH);
             auto cap = juce::Rectangle<float> (c.r.getX(), y - capH * 0.5f, c.r.getWidth(), capH);
-            g.setColour (juce::Colours::black.withAlpha (0.5f));
-            g.fillRoundedRectangle (cap.translated (0, 3), 3);
+            castShadow (g, cap, false, 3, 5.0f);
             g.setGradientFill (juce::ColourGradient (over || down ? juce::Colour (0xff5a5a62) : juce::Colour (0xff45454c), cap.getX(), cap.getY(), juce::Colour (0xff17171a), cap.getX(), cap.getBottom(), false));
             g.fillRoundedRectangle (cap, 3);
+            g.setColour (juce::Colours::white.withAlpha (0.18f));
+            g.drawLine (cap.getX() + 2, cap.getY() + 0.7f, cap.getRight() - 2, cap.getY() + 0.7f, 1.0f);
             g.setColour (juce::Colours::black.withAlpha (0.6f));
             for (int k = -2; k <= 2; ++k) if (k != 0) g.drawHorizontalLine ((int) (cap.getCentreY() + k * 3.5f), cap.getX() + 4, cap.getRight() - 4);
             g.setColour (juce::Colours::white);
@@ -1492,10 +1547,11 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
             const float capW = 22.0f;
             const float x = c.r.getX() + capW * 0.5f + v * (c.r.getWidth() - capW);
             auto cap = juce::Rectangle<float> (x - capW * 0.5f, c.r.getY(), capW, c.r.getHeight());
-            g.setColour (juce::Colours::black.withAlpha (0.5f));
-            g.fillRoundedRectangle (cap.translated (0, 3), 3);
+            castShadow (g, cap, false, 3, 5.0f);
             g.setGradientFill (juce::ColourGradient (over || down ? juce::Colour (0xff5a5a62) : juce::Colour (0xff45454c), cap.getX(), cap.getY(), juce::Colour (0xff17171a), cap.getX(), cap.getBottom(), false));
             g.fillRoundedRectangle (cap, 3);
+            g.setColour (juce::Colours::white.withAlpha (0.18f));
+            g.drawLine (cap.getX() + 2, cap.getY() + 0.7f, cap.getRight() - 2, cap.getY() + 0.7f, 1.0f);
             g.setColour (juce::Colours::white);
             g.fillRect (cap.getCentreX() - 1.0f, cap.getY() + 3, 2.0f, cap.getHeight() - 6);
             break;
@@ -1503,10 +1559,7 @@ void ControllerSkin::drawCtl (juce::Graphics& g, const Ctl& c, bool over, bool d
         case Kind::sw3:
         {
             const int pos = (int) (c.get ? c.get() : 0.0f);
-            g.setColour (juce::Colour (0xff050506));
-            g.fillRoundedRectangle (c.r, 3);
-            g.setColour (juce::Colour (0xff3a3a40));
-            g.drawRoundedRectangle (c.r.reduced (0.5f), 3, 1);
+            recess (g, c.r, 3);
             const float seg = c.r.getWidth() / 3.0f;
             auto lever = juce::Rectangle<float> (c.r.getX() + seg * pos + 2, c.r.getY() + 2, seg - 4, c.r.getHeight() - 4);
             g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a6a72), lever.getX(), lever.getY(), juce::Colour (0xff2a2a2f), lever.getX(), lever.getBottom(), false));

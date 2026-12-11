@@ -39,6 +39,9 @@ struct Track
     double firstBeat = 0.0;    // seconds, first downbeat of the grid
     int key = -1;              // 0..11 major (C = 0), 12..23 minor, -1 unknown
     int energy = 0;            // 1..10 (0 = unknown)
+    float loudness = 0.0f;     // LUFS (integrated, gated), set by computeLoudness
+    float gainDb = 0.0f;       // AUTO GAIN: brings the track to the reference loudness
+    bool gainKnown = false;
 
     std::vector<double> hotCues = std::vector<double> (16, -1.0);   // seconds, -1 = empty
     std::vector<double> memoryCues;                                 // seconds
@@ -119,6 +122,10 @@ namespace analysis
     extern std::atomic<bool> fluidBeatgrids;
     void detectKey (Track&);
     void computeEnergy (Track&);
+    /** Integrated loudness (ITU BS.1770 style: K-weighting, 400 ms blocks, -70 / -10 LU gates) and the AUTO GAIN
+        that brings it to referenceLufs (-12 dB cut at most, +6 dB boost at most, never past -1 dBFS peak). */
+    void computeLoudness (Track&);
+    constexpr float referenceLufs = -12.0f;
     /** 8-bar phrase analysis on the beat grid. Needs bpm + firstBeat. Cheap: rerun after a grid edit. */
     std::vector<Phrase> detectPhrases (const Track&);
 

@@ -1287,6 +1287,50 @@ int main (int argc, char** argv)
         check (pk < 0.01f, "EQ full kill");
     }
 
+    std::cout << "Output level (AUTO GAIN + limiter)" << std::endl;
+    {
+        fx::SoftLimiter lim; lim.prepare (48000.0);
+        std::vector<float> l (4800), r (4800);
+        float pk = 0, pkIn = 0;
+        for (int b = 0; b < 20; ++b)
+        {
+            for (int i = 0; i < 4800; ++i) { l[(size_t) i] = r[(size_t) i] = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * (b * 4800 + i) / 48000.0); }
+            lim.process (l.data(), r.data(), 4800);
+            if (b > 1) for (auto x : l) pk = juce::jmax (pk, std::abs (x));
+        }
+        check (std::abs (pk - 0.5f) < 0.002f, "limiter leaves a -6 dB signal untouched (" + juce::String (pk, 4) + ")");
+        // two loud decks on top of each other: 1.8 peak
+        pk = 0; float minG = 0;
+        for (int b = 0; b < 20; ++b)
+        {
+            for (int i = 0; i < 4800; ++i)
+            {
+                const double t = (b * 4800 + i) / 48000.0;
+                l[(size_t) i] = r[(size_t) i] = (float) (0.9 * std::sin (2 * juce::MathConstants<double>::pi * 55.0 * t) + 0.9 * std::sin (2 * juce::MathConstants<double>::pi * 61.0 * t));
+                pkIn = juce::jmax (pkIn, std::abs (l[(size_t) i]));
+            }
+            lim.process (l.data(), r.data(), 4800);
+            for (auto x : l) pk = juce::jmax (pk, std::abs (x));
+            minG = juce::jmin (minG, lim.reductionDb());
+        }
+        check (pk <= 0.8914f && pkIn > 1.7f, "limiter: two overlapping hot decks stay under -1 dBFS (in " + juce::String (pkIn, 2) + ", out " + juce::String (pk, 3) + ")");
+        // the output must not be squared off: only a few samples may sit right at the ceiling
+        int atCeil = 0; for (auto x : l) atCeil += std::abs (x) >= 0.8913f - 1.0e-6f ? 1 : 0;
+        check (atCeil < 5, "limiter: no squared-off peaks (" + juce::String (atCeil) + " samples hard-limited)");
+
+        auto tone = [] (float amp)
+        {
+            auto t = std::make_shared<Track>(); t->sampleRate = 44100.0; t->numFrames = 44100 * 20; t->audio.setSize (2, (int) t->numFrames);
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < (int) t->numFrames; ++i) t->audio.setSample (c, i, amp * (float) std::sin (2 * juce::MathConstants<double>::pi * 1000.0 * i / 44100.0));
+            analysis::computeLoudness (*t);
+            return t;
+        };
+        auto hot = tone (0.99f), quiet = tone (0.05f);
+        check (std::abs (hot->loudness - (-0.0f)) < 1.5f, "loudness of a full-scale 1 kHz stereo tone ~0 LUFS (" + juce::String (hot->loudness, 1) + ")");
+        check (hot->gainDb <= -11.5f, "AUTO GAIN turns a hot track down (" + juce::String (hot->gainDb, 1) + " dB)");
+        check (quiet->gainDb > 5.5f && quiet->gainDb <= 6.0f, "AUTO GAIN brings a quiet track up, +6 dB at most (" + juce::String (quiet->gainDb, 1) + " dB)");
+    }
+
     std::cout << "MusicBrainz matching" << std::endl;
     {
         check (metalookup::cleanTitle ("01 - Strobe (Original Mix)") == "Strobe", "clean title: track number + (Original Mix) go");

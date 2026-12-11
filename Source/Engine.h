@@ -45,6 +45,7 @@ public:
     };
     std::array<Channel, 4> channels;
 
+    std::atomic<bool> autoGain { true };     // AUTO GAIN: every track at the same loudness (Settings)
     std::atomic<float> crossfader { 0.5f }, headMix { 0.5f }, samplerVol { 0.8f }, masterVol { 1.0f };
     std::atomic<bool> masterCue { false }, samplerCue { false };
     std::atomic<float> headVol { 1.0f };     // HEADPHONES LEVEL (gain)
@@ -144,7 +145,7 @@ private:
     int pendCount = 0, stageOuts = 0;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
     fx::BeatFx beatFx;
-    juce::dsp::Limiter<float> limiter;
+    fx::SoftLimiter limiter, cueLimiter;
     // mic: input samples (engine rate) wait here until processChunk takes them
     juce::AudioBuffer<float> micRing { 2, 16384 }, micBuf { 2, 512 };
     int micWrite = 0, micRead = 0, micAvail = 0;

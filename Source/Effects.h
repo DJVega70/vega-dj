@@ -4,6 +4,22 @@
 
 namespace fx
 {
+/** Master / headphone limiter: 2 ms look-ahead, smooth release, ceiling -1 dBFS. Transparent below the ceiling
+    (no compression, no colour) - it only turns the level down where the peaks would go over. */
+class SoftLimiter
+{
+public:
+    void prepare (double sampleRate);
+    void process (float* L, float* R, int n);
+    float ceiling = 0.8913f;            // -1 dBFS
+    float reductionDb() const { return juce::Decibels::gainToDecibels (env); }
+private:
+    int la = 96;
+    std::vector<float> dl, dr, req;
+    int w = 0;
+    float env = 1.0f, att = 0.04f, rel = 0.0001f;
+};
+
 /** Stereo circular delay with fractional read. */
 struct DelayLine
 {

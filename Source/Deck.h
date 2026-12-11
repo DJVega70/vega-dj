@@ -31,6 +31,7 @@ public:
     // ---------- loading (message thread)
     void load (std::shared_ptr<Track>);
     std::shared_ptr<Track> track() const { return uiTrack; }
+    std::atomic<float> trackGain { 1.0f };   // AUTO GAIN of the loaded track (linear)
     void releaseRetired();                                          // message thread timer
 
     // ---------- commands

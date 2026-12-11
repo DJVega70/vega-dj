@@ -5,6 +5,34 @@
 
 namespace fx
 {
+void SoftLimiter::prepare (double sr)
+{
+    la = juce::jmax (8, (int) (sr * 0.002));
+    dl.assign ((size_t) la + 1, 0.0f); dr.assign ((size_t) la + 1, 0.0f); req.assign ((size_t) la + 1, 1.0f);
+    w = 0; env = 1.0f;
+    att = 1.0f - std::exp (-7.0f / (float) la);
+    rel = 1.0f - std::exp (-1.0f / (float) (0.18 * sr));
+}
+
+void SoftLimiter::process (float* L, float* R, int n)
+{
+    const int size = la + 1;
+    for (int i = 0; i < n; ++i)
+    {
+        const float p = juce::jmax (std::abs (L[i]), std::abs (R[i]));
+        const float aim = ceiling * 0.995f;                    // a hair under: the envelope lands before the peak does
+        req[(size_t) w] = p > aim ? aim / p : 1.0f;
+        dl[(size_t) w] = L[i]; dr[(size_t) w] = R[i];
+        float target = 1.0f;
+        for (auto g : req) target = juce::jmin (target, g);   // the loudest peak still ahead
+        env += (target < env ? att : rel) * (target - env);
+        const int r = w + 1 == size ? 0 : w + 1;               // oldest sample = 2 ms ago
+        L[i] = juce::jlimit (-ceiling, ceiling, dl[(size_t) r] * env);
+        R[i] = juce::jlimit (-ceiling, ceiling, dr[(size_t) r] * env);
+        w = r;
+    }
+}
+
 // ---------------------------------------------------------------- DelayLine
 void DelayLine::prepare (int maxFrames)
 {

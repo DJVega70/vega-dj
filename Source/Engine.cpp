@@ -32,7 +32,7 @@ void Engine::NullDriver::run()
             for (auto& d : engine.decks) d->prepare (48000.0, chunk);
             for (auto& c : engine.channels) { c.eq.prepare (48000.0); c.colorFx.prepare (48000.0); }
             engine.beatFx.prepare (48000.0, chunk);
-            engine.limiter.prepare ({ 48000.0, (juce::uint32) chunk, 2 });
+            engine.limiter.prepare (48000.0); engine.cueLimiter.prepare (48000.0);
             prepared = true;
         }
         engine.processChunk (512);
@@ -156,9 +156,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* dev)
     for (auto& d : decks) d->prepare (sampleRate, chunk);
     for (auto& c : channels) { c.eq.prepare (sampleRate); c.colorFx.prepare (sampleRate); }
     beatFx.prepare (sampleRate, chunk);
-    limiter.prepare ({ sampleRate, (juce::uint32) chunk, 2 });
-    limiter.setThreshold (-0.5f);
-    limiter.setRelease (80.0f);
+    limiter.prepare (sampleRate);
+    cueLimiter.prepare (sampleRate);
     load.reset (devRate, dev->getCurrentBufferSizeSamples());
     numOutputs.store (dev->getActiveOutputChannels().countNumberOfSetBits());
     hardwareHeadphones.store (dev->getName().containsIgnoreCase ("DDJ-1000") || dev->getName().containsIgnoreCase ("DDJ1000"));
@@ -439,6 +438,11 @@ void Engine::processChunk (int n)
             deck.fxStemLevel.store (bfLevel); deck.fxStemOn.store (bfOn);
         }
         deck.render (L, R, n, ref);
+        if (autoGain.load())
+        {
+            const float ag = deck.trackGain.load();
+            if (ag != 1.0f) { juce::FloatVectorOperations::multiply (L, ag, n); juce::FloatVectorOperations::multiply (R, ag, n); }
+        }
         if (! ch.usbSource.load()) { juce::FloatVectorOperations::clear (L, n); juce::FloatVectorOperations::clear (R, n); }
 
         // trim: 0..1 -> -24..+12 dB, 0.5 = 0 dB
@@ -568,9 +572,7 @@ void Engine::processChunk (int n)
     juce::FloatVectorOperations::multiply (mL, mv, n);
     juce::FloatVectorOperations::multiply (mR, mv, n);
     {
-        float* chans[2] { mL, mR };
-        juce::dsp::AudioBlock<float> block (chans, 2, (size_t) n);
-        limiter.process (juce::dsp::ProcessContextReplacing<float> (block));
+        limiter.process (mL, mR, n);
     }
     float pl = 0, pr = 0;
     for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (mL[i])); pr = juce::jmax (pr, std::abs (mR[i])); }
@@ -584,9 +586,10 @@ void Engine::processChunk (int n)
     const float gc = std::cos (hm * juce::MathConstants<float>::halfPi) * hv, gm = std::sin (hm * juce::MathConstants<float>::halfPi) * hv;
     for (int i = 0; i < n; ++i)
     {
-        cL[i] = juce::jlimit (-1.0f, 1.0f, cL[i] * gc + mL[i] * gm);
-        cR[i] = juce::jlimit (-1.0f, 1.0f, cR[i] * gc + mR[i] * gm);
+        cL[i] = cL[i] * gc + mL[i] * gm;
+        cR[i] = cR[i] * gc + mR[i] * gm;
     }
+    cueLimiter.process (cL, cR, n);
 }
 
 bool Engine::loadSample (int slot, const juce::File& f)

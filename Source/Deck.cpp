@@ -61,6 +61,8 @@ void Deck::prepare (double sr, int mb)
 // ---------------------------------------------------------------- loading
 void Deck::load (std::shared_ptr<Track> t)
 {
+    if (t != nullptr && ! t->gainKnown) analysis::computeLoudness (*t);
+    trackGain.store (t != nullptr ? juce::Decibels::decibelsToGain (t->gainDb) : 1.0f);
     auto stretcher = t != nullptr ? makeStretcher (t->sampleRate) : nullptr;
     for (int attempt = 0; attempt < 200; ++attempt)
     {

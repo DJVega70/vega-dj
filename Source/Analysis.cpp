@@ -357,6 +357,51 @@ void computeEnergy (Track& t)
     t.energy = juce::jlimit (1, 10, (int) std::lround ((db + 24.0) / 16.0 * 9.0 + 1.0));
 }
 
+void computeLoudness (Track& t)
+{
+    t.gainKnown = true;
+    t.gainDb = 0.0f;
+    if (t.numFrames < (juce::int64) (t.sampleRate * 0.5)) return;
+    // K-weighting: high shelf (+4 dB above ~1.5 kHz) then high-pass (~38 Hz)
+    juce::IIRFilter shelf[2], hp[2];
+    const auto sc = juce::IIRCoefficients::makeHighShelf (t.sampleRate, 1500.0, 0.71, juce::Decibels::decibelsToGain (4.0f));
+    const auto hc = juce::IIRCoefficients::makeHighPass (t.sampleRate, 38.0, 0.5);
+    for (int c = 0; c < 2; ++c) { shelf[c].setCoefficients (sc); hp[c].setCoefficients (hc); }
+    const int block = (int) (t.sampleRate * 0.4), hop = block / 4;   // 400 ms blocks, 75 % overlap
+    std::vector<double> sq ((size_t) (t.numFrames / hop + 1), 0.0);
+    float peak = 0.0f;
+    std::vector<float> tmp ((size_t) hop);
+    for (int c = 0; c < 2; ++c)
+    {
+        const float* x = t.audio.getReadPointer (c);
+        size_t k = 0;
+        for (juce::int64 s = 0; s + hop <= t.numFrames; s += hop, ++k)
+        {
+            for (int i = 0; i < hop; ++i) { tmp[(size_t) i] = x[s + i]; peak = juce::jmax (peak, std::abs (x[s + i])); }
+            shelf[c].processSamples (tmp.data(), hop);
+            hp[c].processSamples (tmp.data(), hop);
+            double acc = 0;
+            for (auto v : tmp) acc += (double) v * v;
+            sq[k] += acc;
+        }
+    }
+    std::vector<double> blocks;   // mean square per 400 ms block (sum of both channels)
+    for (size_t k = 0; k + 4 <= sq.size(); ++k) blocks.push_back ((sq[k] + sq[k + 1] + sq[k + 2] + sq[k + 3]) / (double) (hop * 4));
+    auto lufs = [] (double ms) { return -0.691 + 10.0 * std::log10 (juce::jmax (1.0e-12, ms)); };
+    double sum = 0; int n = 0;
+    for (auto b : blocks) if (lufs (b) > -70.0) { sum += b; ++n; }
+    if (n == 0) return;
+    const double rel = lufs (sum / n) - 10.0;
+    sum = 0; n = 0;
+    for (auto b : blocks) if (lufs (b) > -70.0 && lufs (b) > rel) { sum += b; ++n; }
+    if (n == 0) return;
+    t.loudness = (float) lufs (sum / n);
+    float g = juce::jlimit (-12.0f, 6.0f, referenceLufs - t.loudness);
+    const float peakDb = juce::Decibels::gainToDecibels (peak, -100.0f);
+    if (g > 0.0f) g = juce::jmin (g, juce::jmax (0.0f, -1.0f - peakDb));   // a boost never pushes the peaks past -1 dBFS
+    t.gainDb = g;
+}
+
 std::vector<Phrase> detectPhrases (const Track& t)
 {
     std::vector<Phrase> out;

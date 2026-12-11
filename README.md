@@ -131,6 +131,10 @@ Undo: Device Manager > DDJ-1000 > Uninstall device (tick "delete the driver") an
 - Pioneer has no DDJ-1000 audio driver for ARM Windows: the DDJ's controls work (MIDI), but its sound card doesn't - the music plays through the laptop's own output. For headphone cueing on a 2-output device choose **Split mono** in Settings > Output routing.
 - If the chosen audio device can't be opened (DDJ unplugged, driver busy because rekordbox / FL Studio has it, or no driver), the app now falls back to the computer's speakers by itself and says so.
 
+**Output level**
+- **AUTO GAIN** (Settings, on by default): each track is measured when it loads (integrated loudness, like a broadcast meter) and played at the same reference loudness (-12 LUFS): loud masters come down (up to 12 dB), quiet ones come up (6 dB at most, never past -1 dBFS peak). This leaves headroom, so two decks together don't overload the master.
+- The master and the headphones run through a 2 ms look-ahead limiter with its ceiling at -1 dBFS: below it the sound is untouched, above it the level is turned down smoothly instead of being clipped.
+
 **CONTROLLER skin (top bar: CONTROLLER)**
 - The DDJ-1000 drawn on screen with its own layout (same place for every button, knob and fader as on the unit), every control usable with the mouse: click buttons and pads, drag knobs up/down (hold Shift for fine moves, double-click to reset), drag faders, scroll the mouse wheel over any knob or fader.
 - **Jog wheels:** drag around the platter to scratch (VINYL) or move the cue point when paused; drag the outer ring to nudge; SHIFT + jog searches. JOG ADJUST sets the speed.

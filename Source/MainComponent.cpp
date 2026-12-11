@@ -59,6 +59,11 @@ namespace
             };
             addAndMakeVisible (followToggle);
 
+            autoGainToggle.setButtonText ("AUTO GAIN - every track plays at the same loudness, with headroom (no distortion when decks overlap)");
+            autoGainToggle.setToggleState (engine.autoGain.load(), juce::dontSendNotification);
+            autoGainToggle.onClick = [this] { engine.autoGain.store (autoGainToggle.getToggleState()); props.setValue ("autoGain", autoGainToggle.getToggleState()); };
+            addAndMakeVisible (autoGainToggle);
+
             for (int v : { 512, 720, 1024, 2048 }) jog.addItem (juce::String (v) + " ticks per turn", v);
             jog.setSelectedId ((int) engine.decks[0]->jogTicksPerRev.load(), juce::dontSendNotification);
             jog.onChange = [this]
@@ -116,9 +121,10 @@ namespace
         {
             const int w = 760;
             int y = 54;                                   // below the header
-            audioCard = { pad, y, w - 2 * pad, titleH + devices.getHeight() + 14 + 60 };
+            audioCard = { pad, y, w - 2 * pad, titleH + devices.getHeight() + 14 + 86 };
             devices.setBounds (audioCard.getX() + 6, audioCard.getY() + titleH + 4, audioCard.getWidth() - 12, devices.getHeight());
             followToggle.setBounds (audioCard.getX() + 10, devices.getBottom() + 2, audioCard.getWidth() - 20, 24);
+            autoGainToggle.setBounds (audioCard.getX() + 10, followToggle.getBottom() + 2, audioCard.getWidth() - 20, 24);
             y = audioCard.getBottom() + cardGap;
 
             routingCard = { pad, y, w - 2 * pad, titleH + 80 };
@@ -254,7 +260,7 @@ namespace
         juce::Rectangle<int> audioCard, routingCard, jogCard, curveCard, keysCard, stemsCard;
         StemManager& stems;
         bool& autoStems;
-        juce::ToggleButton autoStemsToggle, fluidToggle, hqToggle, followToggle;
+        juce::ToggleButton autoStemsToggle, fluidToggle, hqToggle, followToggle, autoGainToggle;
         juce::ComboBox trigger, linkRole;
         juce::Rectangle<int> linkCard;
         juce::Rectangle<int> trigCard, gridCard;
@@ -284,6 +290,7 @@ MainComponent::MainComponent()
     auto saved = p->getXmlValue ("audioDevice");
     engine.start (saved.get());
     engine.followDefault.store (p->getBoolValue ("followDefault", false));
+    engine.autoGain.store (p->getBoolValue ("autoGain", true));
     engine.followSystemDefault();
     if (auto cueName = p->getValue ("cueDevice"); cueName.isNotEmpty())
         if (engine.setCueDevice (cueName).isNotEmpty()) engine.cueOut.close();   // that device isn't here today: cue goes with the master
